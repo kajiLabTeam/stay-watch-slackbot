@@ -324,3 +324,20 @@ func PostRefreshUserIcons(c *gin.Context) {
 		"updated": updated,
 	})
 }
+
+// GetActivityGroups 活動グループの一覧を取得する
+// @Summary 活動グループ一覧取得
+// @Description 活動グループ（遊び・ボドゲ・Switch など）と、所属する活動を表示順に返す。minNumber は所属活動の最低人数のうち最小のもの
+// @Tags activity-groups
+// @Produce json
+// @Success 200 {object} map[string][]service.ActivityGroupResponse
+// @Failure 500 {object} map[string]string
+// @Router /api/activity-groups [get]
+func GetActivityGroups(c *gin.Context) {
+	groups, err := service.GetActivityGroups()
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": groups})
+}

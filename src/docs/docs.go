@@ -57,6 +57,41 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/activity-groups": {
+            "get": {
+                "description": "活動グループ（遊び・ボドゲ・Switch など）と、所属する活動を表示順に返す。minNumber は所属活動の最低人数のうち最小のもの",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "activity-groups"
+                ],
+                "summary": "活動グループ一覧取得",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/definitions/service.ActivityGroupResponse"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/board": {
             "get": {
                 "produces": [
@@ -397,6 +432,43 @@ const docTemplate = `{
                         "作業中",
                         "休憩中"
                     ]
+                }
+            }
+        },
+        "service.ActivityGroupEvent": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "minNumber": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.ActivityGroupResponse": {
+            "type": "object",
+            "properties": {
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.ActivityGroupEvent"
+                    }
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "minNumber": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "sortOrder": {
+                    "type": "integer"
                 }
             }
         },
