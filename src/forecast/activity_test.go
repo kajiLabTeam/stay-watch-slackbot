@@ -1,0 +1,119 @@
+package forecast
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/kajiLabTeam/stay-watch-predict/days"
+	"github.com/kajiLabTeam/stay-watch-predict/session"
+)
+
+var jst = time.FixedZone("JST", 9*60*60)
+
+func at(d time.Time, h, m int) time.Time {
+	return time.Date(d.Year(), d.Month(), d.Day(), h, m, 0, 0, jst)
+}
+
+// Wednesdays 15:00–16:30 for 12 weeks; the log of today must not count.
+func wednesdays() ([]session.Log, time.Time) {
+	first := days.Date(2026, 9, 2)
+	var ls []session.Log
+	for w := range 12 {
+		d := first.AddDate(0, 0, 7*w)
+		ls = append(ls, session.Log{Time: at(d, 15, 0), Status: session.Start}, session.Log{Time: at(d, 16, 30), Status: session.End})
+	}
+	today := first.AddDate(0, 0, 84)
+	ls = append(ls, session.Log{Time: at(today, 9, 0), Status: session.Start})
+	return ls, today
+}
+
+func TestActivityRegular(t *testing.T) {
+	ls, today := wednesdays()
+	a := Activity([][]session.Log{ls}, nil, today, time.Wednesday, DefaultOptions)
+	if a.Occurrence < 0.85 || a.Occurrence >= 1 {
+		t.Fatalf("occurrence = %v", a.Occurrence)
+	}
+	if a.Ongoing[15] < 0.7 || a.Ongoing[16] < 0.3 || a.Ongoing[18] > 0.01 || a.Ongoing[9] > 0.01 {
+		t.Errorf("ongoing 9/15/16/18 = %v %v %v %v", a.Ongoing[9], a.Ongoing[15], a.Ongoing[16], a.Ongoing[18])
+	}
+	if a.Start[15] < 0.4 || a.Start[16] > 0.1 {
+		t.Errorf("start 15/16 = %v %v", a.Start[15], a.Start[16])
+	}
+	var sum float64
+	for _, v := range a.Start {
+		sum += v
+	}
+	if sum > a.Occurrence+1e-9 {
+		t.Errorf("start probabilities sum %v exceeds occurrence %v", sum, a.Occurrence)
+	}
+}
+
+// Several sessions on one day still count once: values stay ≤ r ≤ 1.
+func TestManySessionsPerDayStayProbabilities(t *testing.T) {
+	first := days.Date(2026, 9, 2)
+	var ls []session.Log
+	for w := range 8 {
+		d := first.AddDate(0, 0, 7*w)
+		for _, h := range []int{13, 14, 15} {
+			ls = append(ls, session.Log{Time: at(d, h, 0), Status: session.Start}, session.Log{Time: at(d, h, 40), Status: session.End})
+		}
+	}
+	a := Activity([][]session.Log{ls}, nil, first.AddDate(0, 0, 56), time.Wednesday, DefaultOptions)
+	for h, v := range a.Ongoing {
+		if v > a.Occurrence+1e-9 {
+			t.Fatalf("ongoing[%d] = %v > r = %v", h, v, a.Occurrence)
+		}
+	}
+}
+
+func TestClosedDaysAreNotAbsences(t *testing.T) {
+	ls, today := wednesdays()
+	var kept []session.Log
+	gone := days.NewSet(days.Date(2026, 9, 9), days.Date(2026, 9, 16))
+	for _, l := range ls {
+		if !gone.Has(l.Time) {
+			kept = append(kept, l)
+		}
+	}
+	all := Activity([][]session.Log{kept}, nil, today, time.Wednesday, DefaultOptions)
+	withClosed := Activity([][]session.Log{kept}, func(d time.Time) bool { return !gone.Has(d) }, today, time.Wednesday, DefaultOptions)
+	if withClosed.Occurrence <= all.Occurrence {
+		t.Errorf("closed days should not lower the rate: %v <= %v", withClosed.Occurrence, all.Occurrence)
+	}
+}
+
+// A group counts a day once even when two member activities happen.
+func TestGroupMergesMembers(t *testing.T) {
+	ls, today := wednesdays()
+	var other []session.Log
+	for _, l := range ls {
+		if l.Status == session.Start && l.Time.Hour() == 15 {
+			other = append(other, session.Log{Time: l.Time.Add(30 * time.Minute), Status: session.Start}, session.Log{Time: l.Time.Add(2 * time.Hour), Status: session.End})
+		}
+	}
+	single := Activity([][]session.Log{ls}, nil, today, time.Wednesday, DefaultOptions)
+	group := Activity([][]session.Log{ls, other}, nil, today, time.Wednesday, DefaultOptions)
+	if math.Abs(group.Occurrence-single.Occurrence) > 1e-12 {
+		t.Errorf("same days, same occurrence: %v vs %v", group.Occurrence, single.Occurrence)
+	}
+	if group.Ongoing[16] <= single.Ongoing[16] {
+		t.Errorf("the group runs longer: %v <= %v", group.Ongoing[16], single.Ongoing[16])
+	}
+}
+
+func TestOtherWeekdayAndNoLogs(t *testing.T) {
+	ls, today := wednesdays()
+	a := Activity([][]session.Log{ls}, nil, today, time.Monday, DefaultOptions)
+	if a.Occurrence > 0.2 {
+		t.Errorf("Monday occurrence = %v", a.Occurrence)
+	}
+	for _, v := range a.Ongoing {
+		if v != 0 {
+			t.Fatal("never on Monday: ongoing should be 0")
+		}
+	}
+	if b := Activity(nil, nil, today, time.Monday, DefaultOptions); b.Occurrence != 0 || len(b.Ongoing) != Hours {
+		t.Errorf("no logs: %+v", b)
+	}
+}

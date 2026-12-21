@@ -69,6 +69,23 @@ definitions:
       name:
         type: string
     type: object
+  service.ActivityGroupProbability:
+    properties:
+      group_id:
+        type: integer
+      group_name:
+        type: string
+      occurrence:
+        type: number
+      ongoing_probabilities:
+        items:
+          type: number
+        type: array
+      start_probabilities:
+        items:
+          type: number
+        type: array
+    type: object
   service.ActivityGroupResponse:
     properties:
       events:
@@ -180,6 +197,8 @@ info:
 paths:
   /api/activities/probabilities:
     get:
+      description: probabilities は従来の値（変更なし）。occurrence・start_probabilities・ongoing_probabilities
+        は統合計画の日単位の確率（その曜日に起こる確率 r、時間帯に始まる確率、時間帯に行っている確率）
       parameters:
       - description: '曜日 (MySQL WEEKDAY形式: 0=月, 6=日)。省略時は今日の曜日'
         in: query
@@ -227,6 +246,44 @@ paths:
               type: string
             type: object
       summary: 活動グループ一覧取得
+      tags:
+      - activity-groups
+  /api/activity-groups/{id}/probabilities:
+    get:
+      description: グループの 1 日は所属する活動のセッションをすべて合わせたものとして数える。occurrence はその曜日に起こる確率 r、start_probabilities・ongoing_probabilities
+        は時間帯ごとに始まる確率・行っている確率（長さ 24）
+      parameters:
+      - description: グループ ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: '曜日 (MySQL WEEKDAY形式: 0=月, 6=日)。省略時は今日の曜日'
+        in: query
+        name: weekday
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/service.ActivityGroupProbability'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: 活動グループの確率取得
       tags:
       - activity-groups
   /api/board:

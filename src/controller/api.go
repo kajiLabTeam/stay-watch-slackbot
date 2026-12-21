@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kajiLabTeam/stay-watch-slackbot/lib"
 	"github.com/kajiLabTeam/stay-watch-slackbot/service"
+	"gorm.io/gorm"
 )
 
 const (
@@ -212,6 +214,7 @@ func GetEventProbability(c *gin.Context) {
 
 // GetAllActivityProbabilities は全活動の1時間ごとの発生確率を取得するAPIハンドラー
 // @Summary 全活動の時間帯別発生確率を取得
+// @Description probabilities は従来の値（変更なし）。occurrence・start_probabilities・ongoing_probabilities は統合計画の日単位の確率（その曜日に起こる確率 r、時間帯に始まる確率、時間帯に行っている確率）
 // @Tags activities
 // @Produce json
 // @Param weekday query int false "曜日 (MySQL WEEKDAY形式: 0=月, 6=日)。省略時は今日の曜日"
@@ -236,7 +239,7 @@ func GetAllActivityProbabilities(c *gin.Context) {
 		weekday = time.Weekday((weekdayInt + 1) % 7)
 	}
 
-	results, err := service.GetAllActivityProbabilities(weekday)
+	results, err := service.GetAllActivityProbabilitiesWithDaily(weekday)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, err.Error())
 		return
@@ -340,4 +343,51 @@ func GetActivityGroups(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": groups})
+}
+
+// parseWeekdayQuery は weekday（MySQL WEEKDAY 形式、月=0）を time.Weekday にする。省略時は今日
+func parseWeekdayQuery(c *gin.Context) (time.Weekday, bool) {
+	s := c.Query("weekday")
+	if s == "" {
+		return lib.NowJST().Weekday(), true
+	}
+	w, err := strconv.Atoi(s)
+	if err != nil || w < 0 || w > 6 {
+		respondError(c, http.StatusBadRequest, "weekday must be 0-6 (Monday=0, Sunday=6)")
+		return 0, false
+	}
+	return time.Weekday((w + 1) % 7), true
+}
+
+// GetActivityGroupProbabilities 活動グループの日単位の確率を取得する
+// @Summary 活動グループの確率取得
+// @Description グループの 1 日は所属する活動のセッションをすべて合わせたものとして数える。occurrence はその曜日に起こる確率 r、start_probabilities・ongoing_probabilities は時間帯ごとに始まる確率・行っている確率（長さ 24）
+// @Tags activity-groups
+// @Produce json
+// @Param id path int true "グループ ID"
+// @Param weekday query int false "曜日 (MySQL WEEKDAY形式: 0=月, 6=日)。省略時は今日の曜日"
+// @Success 200 {object} map[string]service.ActivityGroupProbability
+// @Failure 400 {object} map[string]string
+// @Failure 404 {object} map[string]string
+// @Router /api/activity-groups/{id}/probabilities [get]
+func GetActivityGroupProbabilities(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		respondError(c, http.StatusBadRequest, "id must be a positive integer")
+		return
+	}
+	weekday, ok := parseWeekdayQuery(c)
+	if !ok {
+		return
+	}
+	res, err := service.GetActivityGroupProbability(uint(id), weekday)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			respondError(c, http.StatusNotFound, "activity group not found")
+			return
+		}
+		respondError(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": res})
 }
