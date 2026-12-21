@@ -22,6 +22,8 @@ type StayWatch struct {
 	Probability string
 	Time        string
 	OpenDays    string
+	Day         string
+	Remaining   string
 	APIKey      string
 }
 
@@ -89,6 +91,8 @@ func init() {
 	staywatch.Probability = getEnv("STAYWATCH_PROBABILITY_PATH", "")
 	staywatch.Time = getEnv("STAYWATCH_TIME_PATH", "")
 	staywatch.OpenDays = getEnv("STAYWATCH_OPEN_DAYS_PATH", "/open-days")
+	staywatch.Day = getEnv("STAYWATCH_DAY_PATH", "/prediction/day")
+	staywatch.Remaining = getEnv("STAYWATCH_REMAINING_PATH", "/prediction/remaining/visit")
 	staywatch.APIKey = getEnv("STAYWATCH_API_KEY", "")
 
 	stayWatchClient = lib.NewStayWatchClient(staywatch.APIKey)

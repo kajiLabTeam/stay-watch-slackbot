@@ -93,6 +93,10 @@ type BoardThresholds struct {
 	ArrivalMaybe float64
 	// ActivityProbability は時間帯別の活動成立判定に使うGMM活動確率のしきい値
 	ActivityProbability float64
+	// ScoreDisplay は hours[].scores に出す成立スコアの下限 θ_表示（値は未定。既定はほぼ 0 のものだけを除く 0.001）
+	ScoreDisplay float64
+	// Absent はまだ来ていない人を「もう来ない」とみなす、これから来る確率の上限 θ_不在
+	Absent float64
 }
 
 // S3Config はS3互換オブジェクトストレージ（RustFS）の設定を保持する
@@ -162,6 +166,8 @@ func init() {
 		ArrivalLikely:       getEnvFloat("BOARD_ARRIVAL_LIKELY_THRESHOLD", 0.5),
 		ArrivalMaybe:        getEnvFloat("BOARD_ARRIVAL_MAYBE_THRESHOLD", 0.3),
 		ActivityProbability: getEnvFloat("BOARD_ACTIVITY_PROBABILITY_THRESHOLD", 0.3),
+		ScoreDisplay:        getEnvFloat("BOARD_SCORE_DISPLAY_THRESHOLD", 0.001),
+		Absent:              getEnvFloat("BOARD_ABSENT_THRESHOLD", 0.1),
 	}
 
 	S3 = S3Config{
