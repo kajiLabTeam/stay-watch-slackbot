@@ -102,11 +102,14 @@ var gameTypeSeeds = []string{"digital", "analog"}
 
 func init() {
 	db = lib.SQLConnect()
-	if err := db.AutoMigrate(&User{}, &Status{}, &GameType{}, &Event{}, &EventUser{}, &Log{}, &LogsUserRoom{}, &LogsUserParticipate{}); err != nil {
+	if err := db.AutoMigrate(&User{}, &Status{}, &GameType{}, &Event{}, &EventUser{}, &Log{}, &LogsUserRoom{}, &LogsUserParticipate{}, &ActivityGroup{}); err != nil {
 		log.Fatalf("AutoMigrate failed: %v", err)
 	}
 	if err := seedGameTypes(); err != nil {
 		log.Fatalf("seedGameTypes failed: %v", err)
+	}
+	if err := seedActivityGroups(); err != nil {
+		log.Fatalf("seedActivityGroups failed: %v", err)
 	}
 }
 
