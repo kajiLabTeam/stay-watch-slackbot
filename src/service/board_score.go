@@ -107,13 +107,14 @@ func scoreTargets(events []model.Event) []scoreTarget {
 	for _, grp := range groups {
 		t := scoreTarget{kind: "group", id: grp.ID, name: grp.Name}
 		seen := map[uint]bool{}
-		for i, ge := range grp.Events {
+		for _, ge := range grp.Events {
 			ev, ok := byID[ge.ID]
 			if !ok {
 				continue
 			}
 			t.eventIDs = append(t.eventIDs, ev.ID)
-			if i == 0 || ev.MinNumber < t.minNumber {
+			// 最初に見つかった活動で初期化する（先頭の活動が一覧にないと、最低人数が 0 のままになるため）
+			if len(t.eventIDs) == 1 || ev.MinNumber < t.minNumber {
 				t.minNumber = ev.MinNumber
 			}
 			for _, u := range eventUsers(ev) {
