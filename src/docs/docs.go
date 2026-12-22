@@ -17,6 +17,7 @@ const docTemplate = `{
     "paths": {
         "/api/activities/probabilities": {
             "get": {
+                "description": "probabilities は従来の値（変更なし）。occurrence・start_probabilities・ongoing_probabilities は統合計画の日単位の確率（その曜日に起こる確率 r、時間帯に始まる確率、時間帯に行っている確率）",
                 "produces": [
                     "application/json"
                 ],
@@ -82,6 +83,62 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/activity-groups/{id}/probabilities": {
+            "get": {
+                "description": "グループの 1 日は所属する活動のセッションをすべて合わせたものとして数える。occurrence はその曜日に起こる確率 r、start_probabilities・ongoing_probabilities は時間帯ごとに始まる確率・行っている確率（長さ 24）",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "activity-groups"
+                ],
+                "summary": "活動グループの確率取得",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "グループ ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "曜日 (MySQL WEEKDAY形式: 0=月, 6=日)。省略時は今日の曜日",
+                        "name": "weekday",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/service.ActivityGroupProbability"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -446,6 +503,32 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
+                }
+            }
+        },
+        "service.ActivityGroupProbability": {
+            "type": "object",
+            "properties": {
+                "group_id": {
+                    "type": "integer"
+                },
+                "group_name": {
+                    "type": "string"
+                },
+                "occurrence": {
+                    "type": "number"
+                },
+                "ongoing_probabilities": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                },
+                "start_probabilities": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
                 }
             }
         },

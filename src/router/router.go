@@ -95,6 +95,7 @@ func Router() {
 	r.POST("/api/users/icons/refresh", controller.PostRefreshUserIcons)
 	r.GET("/api/board", controller.GetBoard)
 	r.GET("/api/activity-groups", controller.GetActivityGroups)
+	r.GET("/api/activity-groups/:id/probabilities", controller.GetActivityGroupProbabilities)
 
 	_ = r.Run(":" + config.Server.Port)
 }

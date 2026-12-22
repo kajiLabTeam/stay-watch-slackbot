@@ -15,6 +15,11 @@ type ActivityProbability struct {
 	EventID       uint      `json:"event_id"`
 	ActivityName  string    `json:"activity_name"`
 	Probabilities []float64 `json:"probabilities"` // length 24, index = hour (0-23 JST), value = 0.0〜1.0
+
+	// 以下は統合計画の日単位の確率。GET /api/activities/probabilities だけが埋める（board では計算しない）
+	Occurrence           *float64  `json:"occurrence,omitempty"`            // その曜日に活動が起こる確率 r
+	StartProbabilities   []float64 `json:"start_probabilities,omitempty"`   // length 24, 時間帯 [H:00, H+1:00) に始まる確率
+	OngoingProbabilities []float64 `json:"ongoing_probabilities,omitempty"` // length 24, 時間帯 H に行っている確率
 }
 
 // ActivityTimeRange は活動の予測時間帯を表す
