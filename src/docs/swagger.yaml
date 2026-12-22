@@ -60,6 +60,30 @@ definitions:
     required:
     - names
     type: object
+  service.ActivityGroupEvent:
+    properties:
+      id:
+        type: integer
+      minNumber:
+        type: integer
+      name:
+        type: string
+    type: object
+  service.ActivityGroupResponse:
+    properties:
+      events:
+        items:
+          $ref: '#/definitions/service.ActivityGroupEvent'
+        type: array
+      id:
+        type: integer
+      minNumber:
+        type: integer
+      name:
+        type: string
+      sortOrder:
+        type: integer
+    type: object
   service.BoardActivity:
     properties:
       id:
@@ -182,6 +206,29 @@ paths:
       summary: 全活動の時間帯別発生確率を取得
       tags:
       - activities
+  /api/activity-groups:
+    get:
+      description: 活動グループ（遊び・ボドゲ・Switch など）と、所属する活動を表示順に返す。minNumber は所属活動の最低人数のうち最小のもの
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/service.ActivityGroupResponse'
+              type: array
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: 活動グループ一覧取得
+      tags:
+      - activity-groups
   /api/board:
     get:
       produces:
