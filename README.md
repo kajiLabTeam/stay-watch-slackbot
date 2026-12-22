@@ -45,7 +45,7 @@ Stay Watch Slackbotは、StayWatch（来訪予測システム）のAPIを利用�
 
 ## 技術スタック
 
-- **言語**: Go 1.25
+- **言語**: Go 1.27
 - **Webフレームワーク**: Gin v1.12.0
 - **データベース**: MySQL 8.4
 - **ORM**: GORM v1.31.1
