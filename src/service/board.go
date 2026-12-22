@@ -36,6 +36,8 @@ type BoardHour struct {
 	People []BoardPerson `json:"people"`
 	// この時間に成立しそうな活動一覧
 	Activities []BoardActivity `json:"activities"`
+	// 成立スコアの高い順の活動・グループ（統合計画の判定。activities の判定とは別）
+	Scores []BoardScore `json:"scores"`
 }
 
 // BoardActivity はその時間帯に成立しそうな活動1件を表す
@@ -101,10 +103,13 @@ func GetBoardData() (BoardData, error) {
 		return BoardData{}, err
 	}
 
+	hours := buildBoardHours(events, assigns, activityProbByEventID, now.Hour())
+	attachBoardScores(hours, events, now)
+
 	return BoardData{
 		CurrentTime: now.Format("15:04"),
 		Presence:    BoardPresence{Members: buildBoardPresence()},
-		Hours:       buildBoardHours(events, assigns, activityProbByEventID, now.Hour()),
+		Hours:       hours,
 	}, nil
 }
 
@@ -187,6 +192,7 @@ func buildBoardHours(events []model.Event, assigns []boardPersonAssign, activity
 			Hour:       hour,
 			People:     people,
 			Activities: buildBoardActivitiesForHour(events, assigns, activityProbByEventID, hour),
+			Scores:     []BoardScore{},
 		})
 	}
 	return hours

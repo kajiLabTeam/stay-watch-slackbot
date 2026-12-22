@@ -634,6 +634,13 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/service.BoardPerson"
                     }
+                },
+                "scores": {
+                    "description": "成立スコアの高い順の活動・グループ（統合計画の判定。activities の判定とは別）",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.BoardScore"
+                    }
                 }
             }
         },
@@ -676,6 +683,42 @@ const docTemplate = `{
                     "description": "ユーザー名",
                     "type": "string",
                     "example": "山田太郎"
+                }
+            }
+        },
+        "service.BoardScore": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "イベント ID またはグループ ID",
+                    "type": "integer",
+                    "example": 5
+                },
+                "likelyMembers": {
+                    "description": "参加しそうな人：その時間帯の在室確率が 0.5 以上の関心者",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.BoardPerson"
+                    }
+                },
+                "minNumber": {
+                    "description": "成立に必要な最低人数（グループは所属活動の最小）",
+                    "type": "integer",
+                    "example": 3
+                },
+                "name": {
+                    "type": "string",
+                    "example": "カタン"
+                },
+                "score": {
+                    "description": "成立スコア = P(関心者の在室人数 ≥ 最低人数) × その時間帯に行っている確率",
+                    "type": "number",
+                    "example": 0.42
+                },
+                "type": {
+                    "description": "\"activity\" または \"group\"",
+                    "type": "string",
+                    "example": "activity"
                 }
             }
         }
