@@ -10,7 +10,7 @@ require (
 	github.com/gin-contrib/cors v1.7.6
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-sql-driver/mysql v1.9.3
-	github.com/kajiLabTeam/stay-watch-predict v0.0.0-20261224165045-1f14190231ee
+	github.com/kajiLabTeam/stay-watch-predict v0.0.0-20261224170553-e464195c1ec6
 	github.com/slack-go/slack v0.17.3
 	github.com/swaggo/files v1.0.1
 	github.com/swaggo/gin-swagger v1.6.1
