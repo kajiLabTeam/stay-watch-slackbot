@@ -214,7 +214,7 @@ func GetEventProbability(c *gin.Context) {
 
 // GetAllActivityProbabilities は全活動の1時間ごとの発生確率を取得するAPIハンドラー
 // @Summary 全活動の時間帯別発生確率を取得
-// @Description probabilities は従来の値（変更なし）。occurrence・start_probabilities・ongoing_probabilities は統合計画の日単位の確率（その曜日に起こる確率 r、時間帯に始まる確率、時間帯に行っている確率）
+// @Description probabilities は従来の値（変更なし）。occurrence・start_probabilities・end_probabilities・ongoing_probabilities は統合計画の日単位の確率（その曜日に起こる確率 r、時間帯 [H:00, H+1:00) に 1 回以上始まる確率・終わる確率、その時間帯のうち 20 分以上続けて行われる確率。1 日に何回も行われる活動も扱う）
 // @Tags activities
 // @Produce json
 // @Param weekday query int false "曜日 (MySQL WEEKDAY形式: 0=月, 6=日)。省略時は今日の曜日"
@@ -361,7 +361,7 @@ func parseWeekdayQuery(c *gin.Context) (time.Weekday, bool) {
 
 // GetActivityGroupProbabilities 活動グループの日単位の確率を取得する
 // @Summary 活動グループの確率取得
-// @Description グループの 1 日は所属する活動のセッションをすべて合わせたものとして数える。occurrence はその曜日に起こる確率 r、start_probabilities・ongoing_probabilities は時間帯ごとに始まる確率・行っている確率（長さ 24）
+// @Description グループの 1 日は所属する活動のセッションをすべて合わせたものとして数える。occurrence はその曜日に起こる確率 r、start_probabilities・end_probabilities は時間帯 [H:00, H+1:00) に 1 回以上始まる確率・終わる確率、ongoing_probabilities はその時間帯のうち 20 分以上続けて行われる確率（いずれも長さ 24）
 // @Tags activity-groups
 // @Produce json
 // @Param id path int true "グループ ID"

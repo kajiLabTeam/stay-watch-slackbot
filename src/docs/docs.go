@@ -17,7 +17,7 @@ const docTemplate = `{
     "paths": {
         "/api/activities/probabilities": {
             "get": {
-                "description": "probabilities は従来の値（変更なし）。occurrence・start_probabilities・ongoing_probabilities は統合計画の日単位の確率（その曜日に起こる確率 r、時間帯に始まる確率、時間帯に行っている確率）",
+                "description": "probabilities は従来の値（変更なし）。occurrence・start_probabilities・end_probabilities・ongoing_probabilities は統合計画の日単位の確率（その曜日に起こる確率 r、時間帯 [H:00, H+1:00) に 1 回以上始まる確率・終わる確率、その時間帯のうち 20 分以上続けて行われる確率。1 日に何回も行われる活動も扱う）",
                 "produces": [
                     "application/json"
                 ],
@@ -95,7 +95,7 @@ const docTemplate = `{
         },
         "/api/activity-groups/{id}/probabilities": {
             "get": {
-                "description": "グループの 1 日は所属する活動のセッションをすべて合わせたものとして数える。occurrence はその曜日に起こる確率 r、start_probabilities・ongoing_probabilities は時間帯ごとに始まる確率・行っている確率（長さ 24）",
+                "description": "グループの 1 日は所属する活動のセッションをすべて合わせたものとして数える。occurrence はその曜日に起こる確率 r、start_probabilities・end_probabilities は時間帯 [H:00, H+1:00) に 1 回以上始まる確率・終わる確率、ongoing_probabilities はその時間帯のうち 20 分以上続けて行われる確率（いずれも長さ 24）",
                 "produces": [
                     "application/json"
                 ],
@@ -509,6 +509,12 @@ const docTemplate = `{
         "service.ActivityGroupProbability": {
             "type": "object",
             "properties": {
+                "end_probabilities": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                },
                 "group_id": {
                     "type": "integer"
                 },
