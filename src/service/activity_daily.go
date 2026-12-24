@@ -111,7 +111,7 @@ func activityDay(eventIDs []uint, weekday time.Weekday) (forecast.ActivityDay, e
 }
 
 // GetAllActivityProbabilitiesWithDaily は GetAllActivityProbabilities の結果に、
-// 日単位の確率（起こる確率・始まる確率・行っている確率）を加えて返す
+// 日単位の確率（起こる確率・始まる確率・終わる確率・行っている確率）を加えて返す
 func GetAllActivityProbabilitiesWithDaily(weekday time.Weekday) ([]ActivityProbability, error) {
 	results, err := GetAllActivityProbabilities(weekday)
 	if err != nil {
@@ -124,6 +124,7 @@ func GetAllActivityProbabilitiesWithDaily(weekday time.Weekday) ([]ActivityProba
 		}
 		results[i].Occurrence = &day.Occurrence
 		results[i].StartProbabilities = day.Start
+		results[i].EndProbabilities = day.End
 		results[i].OngoingProbabilities = day.Ongoing
 	}
 	return results, nil
@@ -135,6 +136,7 @@ type ActivityGroupProbability struct {
 	GroupName            string    `json:"group_name"`
 	Occurrence           float64   `json:"occurrence"`
 	StartProbabilities   []float64 `json:"start_probabilities"`
+	EndProbabilities     []float64 `json:"end_probabilities"`
 	OngoingProbabilities []float64 `json:"ongoing_probabilities"`
 }
 
@@ -159,6 +161,7 @@ func GetActivityGroupProbability(id uint, weekday time.Weekday) (ActivityGroupPr
 		GroupName:            g.Name,
 		Occurrence:           day.Occurrence,
 		StartProbabilities:   day.Start,
+		EndProbabilities:     day.End,
 		OngoingProbabilities: day.Ongoing,
 	}, nil
 }

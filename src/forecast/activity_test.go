@@ -40,6 +40,9 @@ func TestActivityRegular(t *testing.T) {
 	if a.Start[15] < 0.4 || a.Start[16] > 0.1 {
 		t.Errorf("start 15/16 = %v %v", a.Start[15], a.Start[16])
 	}
+	if a.End[16] < 0.4 || a.End[14] > 0.05 {
+		t.Errorf("end 14/16 = %v %v", a.End[14], a.End[16])
+	}
 	var sum float64
 	for _, v := range a.Start {
 		sum += v
