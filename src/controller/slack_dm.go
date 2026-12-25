@@ -6,16 +6,18 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kajiLabTeam/stay-watch-slackbot/lib"
 	"github.com/kajiLabTeam/stay-watch-slackbot/model"
+	"github.com/kajiLabTeam/stay-watch-slackbot/notify"
 	"github.com/kajiLabTeam/stay-watch-slackbot/service"
 	"github.com/slack-go/slack"
 )
 
+// SendDM は対象の曜日（既定は翌日）の通知を、各ユーザに DM で送る。
+// 送る活動の選び方は service.NotifyByScore（成立スコアで選び、1 行の文面にする）
 func SendDM(c *gin.Context) {
 	logFile, err := os.OpenFile("../log/dm_send.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
@@ -31,19 +33,26 @@ func SendDM(c *gin.Context) {
 		return
 	}
 
-	users, userMessages := service.NotifyByEvent(targetWeekday)
-
-	if len(users) == 0 {
-		c.JSON(http.StatusOK, gin.H{"error": "No users found"})
+	notes, err := service.NotifyByScore(targetWeekday, notify.DayLabel(targetWeekday, lib.NowJST()))
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "failed to build notifications")
 		return
 	}
-	if len(userMessages) == 0 {
+	if len(notes) == 0 {
 		c.JSON(http.StatusOK, gin.H{"error": "No message found"})
 		return
 	}
-	for _, user := range users {
-		sendDMToUser(c, logger, user, userMessages)
+	sent := 0
+	for _, n := range notes {
+		if err := sendDM(n.User, n.Message); err != nil {
+			log.Printf("notification: send to %s: %v", n.User.Name, err)
+			continue
+		}
+		sent++
+		logger.Printf("[%s] 送信先: %s (SlackID: %s)\n%s\n---\n",
+			lib.NowJST().Format("2006-01-02 15:04:05"), n.User.Name, n.User.SlackID, n.Message)
 	}
+	c.JSON(http.StatusOK, gin.H{"sent": sent, "total": len(notes)})
 }
 
 func parseTargetWeekday(param string) (time.Weekday, error) {
@@ -58,54 +67,18 @@ func parseTargetWeekday(param string) (time.Weekday, error) {
 	return time.Weekday((weekdayInt + 1) % 7), nil
 }
 
-func buildMessageForUser(eventMessages map[int][]string, eventUsers []model.EventUser) string {
-	var b strings.Builder
-	for _, eu := range eventUsers {
-		m, ok := eventMessages[int(eu.EventID)]
-		if !ok {
-			continue
-		}
-		for _, v := range m {
-			b.WriteString(v)
-			b.WriteByte('\n')
-		}
+// sendDM は user に message を DM で送る
+func sendDM(user model.User, message string) error {
+	if user.SlackID == "" {
+		return fmt.Errorf("no Slack ID")
 	}
-	return b.String()
-}
-
-func sendDMToUser(c *gin.Context, logger *log.Logger, user model.User, userMessages map[int]map[int][]string) {
-	eventMessages, hasMessages := userMessages[int(user.ID)]
-	if !hasMessages || len(eventMessages) == 0 {
-		return
-	}
-	if len(user.EventUsers) == 0 {
-		return
-	}
-
 	channel, _, _, err := api.OpenConversation(&slack.OpenConversationParameters{
 		ReturnIM: true,
 		Users:    []string{user.SlackID},
 	})
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, "failed to open conversation")
-		return
+		return err
 	}
-
-	message := buildMessageForUser(eventMessages, user.EventUsers)
-	if message == "" {
-		return
-	}
-
 	_, _, err = api.PostMessage(channel.ID, slack.MsgOptionText(message, false))
-	if err != nil {
-		respondError(c, http.StatusInternalServerError, "failed to send message")
-		return
-	}
-
-	now := lib.NowJST()
-	logger.Printf("[%s] 送信先: %s (SlackID: %s)\n推奨活動内容:\n%s\n---\n",
-		now.Format("2006-01-02 15:04:05"),
-		user.Name,
-		user.SlackID,
-		message)
+	return err
 }

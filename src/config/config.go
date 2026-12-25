@@ -99,6 +99,12 @@ type BoardThresholds struct {
 	Absent float64
 }
 
+// NotifyConfig は通知（GET /notification）の設定
+type NotifyConfig struct {
+	// ScoreThreshold は通知する成立スコアの下限。仮の値（既定 0.5）で、検証で決め直す
+	ScoreThreshold float64
+}
+
 // S3Config はS3互換オブジェクトストレージ（RustFS）の設定を保持する
 type S3Config struct {
 	Endpoint      string
@@ -133,6 +139,7 @@ var (
 	CORS       CORSConfig
 	Server     ServerConfig
 	Board      BoardThresholds
+	Notify     NotifyConfig
 	S3         S3Config
 	DB         DBConfig
 	HTTPClient HTTPClientConfig
@@ -168,6 +175,10 @@ func init() {
 		ActivityProbability: getEnvFloat("BOARD_ACTIVITY_PROBABILITY_THRESHOLD", 0.3),
 		ScoreDisplay:        getEnvFloat("BOARD_SCORE_DISPLAY_THRESHOLD", 0.001),
 		Absent:              getEnvFloat("BOARD_ABSENT_THRESHOLD", 0.1),
+	}
+
+	Notify = NotifyConfig{
+		ScoreThreshold: getEnvFloat("NOTIFY_SCORE_THRESHOLD", 0.5),
 	}
 
 	S3 = S3Config{

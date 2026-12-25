@@ -40,6 +40,11 @@ func Member(p PersonToday, now, absentThreshold float64) score.Member {
 	return m
 }
 
+// MemberTomorrow は、今日の状況を使わない（翌日以降の）メンバーの状態。通知に使う
+func MemberTomorrow(p PersonToday) score.Member {
+	return score.Member{State: score.Tomorrow, R: p.Rate, Visit: Interp(p.VisitCDF), Depart: Interp(p.DepartureCDF), Grace: p.Grace}
+}
+
 // Interp は 10 分刻みの点列を、線形補間した CDF にする。nil なら nil
 func Interp(points []float64) score.CDF {
 	if len(points) == 0 {

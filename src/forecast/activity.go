@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kajiLabTeam/stay-watch-predict/activity"
+	"github.com/kajiLabTeam/stay-watch-predict/rate"
 	"github.com/kajiLabTeam/stay-watch-predict/session"
 )
 
@@ -17,6 +18,18 @@ type Options = activity.Options
 
 // DefaultOptions は統合計画の初期値（半減期 8 週、α = β = 1）
 var DefaultOptions = activity.DefaultOptions
+
+// IndividualOptions は個別の活動（麻雀など）の設定。事前分布は α = 0.5、β = 2（起こる確率の見込みを 0.2 から始める）。
+// 検証（stay-watch-predict の cmd/backtest）の選択期間（2026-06〜09）で、個別の活動の Brier スコアが
+// 候補（α, β）=（1, 1）（0.5, 0.5）（0.5, 2）（0.1, 1）のうち最も小さかった値
+var IndividualOptions = Options{
+	Weighting: activity.DefaultOptions.Weighting,
+	Prior:     rate.Prior{Alpha: 0.5, Beta: 2},
+}
+
+// GroupOptions はグループ（遊び・ボドゲ・Switch など）の設定。事前分布は α = β = 1。
+// 同じ検証で、遊び・Switch では（1, 1）のほうが（0.5, 2）より良かった。グループは起こる日が多いため
+var GroupOptions = activity.DefaultOptions
 
 // OpenDays は開室日の判定。nil なら、すべての日を開室日とみなす
 type OpenDays = activity.OpenDays
