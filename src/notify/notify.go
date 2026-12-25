@@ -4,7 +4,9 @@ package notify
 
 import (
 	"fmt"
+	"math"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -12,31 +14,43 @@ import (
 type Candidate struct {
 	Name       string
 	Scores     []float64
-	Interested []uint
+	Interested []Member
 }
 
-// Pick はユーザ 1 人に送る活動と時間帯 [Start, End) 時
+// Member は関心のあるユーザ 1 人。Presence は 0〜23 時の各時間帯の在室確率
+type Member struct {
+	ID       uint
+	Name     string
+	Presence []float64
+}
+
+// Pick はユーザ 1 人に送る活動と時間帯 [Start, End) 時。
+// With は一緒にできそうな人（本人以外の関心者で、その時間帯のどこかで在室確率がしきい値以上の人）の名前。
+// 在室確率の高い順
 type Pick struct {
 	UserID     uint
 	Name       string
 	Start, End int
 	Score      float64
+	With       []string
 }
 
 // Choose は、ユーザごとに関心のある候補のうち、スコアの最大が最も大きいものを選ぶ（ユーザ ID 順）。
-// その最大がしきい値未満のユーザは含めない。同じスコアなら、先に並んでいる候補を選ぶ
-func Choose(cands []Candidate, threshold float64) []Pick {
+// その最大がしきい値 threshold 未満のユーザは含めない。同じスコアなら、先に並んでいる候補を選ぶ。
+// likely は、一緒にできそうな人とみなす在室確率の下限
+func Choose(cands []Candidate, threshold, likely float64) []Pick {
 	best := map[uint]Pick{}
 	for _, c := range cands {
 		start, end, max, ok := BestRange(c.Scores, threshold)
 		if !ok {
 			continue
 		}
-		for _, id := range c.Interested {
-			if cur, seen := best[id]; seen && cur.Score >= max {
+		for _, m := range c.Interested {
+			if cur, seen := best[m.ID]; seen && cur.Score >= max {
 				continue
 			}
-			best[id] = Pick{UserID: id, Name: c.Name, Start: start, End: end, Score: max}
+			best[m.ID] = Pick{UserID: m.ID, Name: c.Name, Start: start, End: end, Score: max,
+				With: companions(c.Interested, m.ID, start, end, likely)}
 		}
 	}
 	out := make([]Pick, 0, len(best))
@@ -44,6 +58,33 @@ func Choose(cands []Candidate, threshold float64) []Pick {
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UserID < out[j].UserID })
+	return out
+}
+
+// companions は self 以外の関心者のうち、[start, end) 時のどこかで在室確率が likely 以上の人の名前（高い順）
+func companions(ms []Member, self uint, start, end int, likely float64) []string {
+	type cand struct {
+		name string
+		p    float64
+	}
+	var cs []cand
+	for _, m := range ms {
+		if m.ID == self {
+			continue
+		}
+		var p float64
+		for h := start; h < end && h < len(m.Presence); h++ {
+			p = math.Max(p, m.Presence[h])
+		}
+		if p >= likely {
+			cs = append(cs, cand{m.Name, p})
+		}
+	}
+	sort.SliceStable(cs, func(i, j int) bool { return cs[i].p > cs[j].p })
+	out := make([]string, len(cs))
+	for i, c := range cs {
+		out[i] = c.name
+	}
 	return out
 }
 
@@ -69,9 +110,14 @@ func BestRange(scores []float64, threshold float64) (start, end int, max float64
 	return start, end, scores[peak], true
 }
 
-// Line は「明日 16〜18 時にカタンができそう」の 1 行
+// Line は「明日 16〜18 時にカタンができそう（一緒にできそう：tada、enami）」の 1 行。
+// 一緒にできそうな人がいなければ、括弧の部分は付けない
 func Line(dayLabel string, p Pick) string {
-	return fmt.Sprintf("%s %d〜%d 時に%sができそう", dayLabel, p.Start, p.End, p.Name)
+	s := fmt.Sprintf("%s %d〜%d 時に%sができそう", dayLabel, p.Start, p.End, p.Name)
+	if len(p.With) > 0 {
+		s += "（一緒にできそう：" + strings.Join(p.With, "、") + "）"
+	}
+	return s
 }
 
 var weekdayNames = [...]string{"日曜", "月曜", "火曜", "水曜", "木曜", "金曜", "土曜"}

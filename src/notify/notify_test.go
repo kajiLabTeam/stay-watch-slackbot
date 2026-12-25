@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -31,34 +32,61 @@ func TestBestRange(t *testing.T) {
 	}
 }
 
+func member(id uint, name string, presence map[int]float64) Member {
+	return Member{ID: id, Name: name, Presence: hours(presence)}
+}
+
 func TestChoosePicksTheBestPerUser(t *testing.T) {
 	cands := []Candidate{
-		{Name: "カタン", Scores: hours(map[int]float64{16: 0.6}), Interested: []uint{1, 2}},
-		{Name: "遊び", Scores: hours(map[int]float64{14: 0.8, 15: 0.7}), Interested: []uint{2, 3}},
-		{Name: "人狼", Scores: hours(map[int]float64{19: 0.4}), Interested: []uint{4}},
+		{Name: "カタン", Scores: hours(map[int]float64{16: 0.6}), Interested: []Member{
+			member(1, "a", map[int]float64{16: 0.9}), member(2, "b", map[int]float64{16: 0.7})}},
+		{Name: "遊び", Scores: hours(map[int]float64{14: 0.8, 15: 0.7}), Interested: []Member{
+			member(2, "b", map[int]float64{14: 0.6}), member(3, "c", map[int]float64{15: 0.8})}},
+		{Name: "人狼", Scores: hours(map[int]float64{19: 0.4}), Interested: []Member{member(4, "d", nil)}},
 	}
-	got := Choose(cands, 0.5)
-	want := []Pick{
-		{UserID: 1, Name: "カタン", Start: 16, End: 17, Score: 0.6},
-		{UserID: 2, Name: "遊び", Start: 14, End: 16, Score: 0.8},
-		{UserID: 3, Name: "遊び", Start: 14, End: 16, Score: 0.8},
+	got := Choose(cands, 0.5, 0.5)
+	want := []struct {
+		id   uint
+		name string
+		with string
+	}{
+		{1, "カタン", "b"}, // b is likely at 16 時
+		{2, "遊び", "c"},  // 遊び (0.8) beats カタン (0.6) for b
+		{3, "遊び", "b"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("%d: got %+v, want %+v", i, got[i], want[i])
+	for i, w := range want {
+		g := got[i]
+		if g.UserID != w.id || g.Name != w.name || strings.Join(g.With, ",") != w.with {
+			t.Errorf("%d: got %+v, want %+v", i, g, w)
 		}
+	}
+	if got[1].Start != 14 || got[1].End != 16 {
+		t.Errorf("遊び range = %d〜%d", got[1].Start, got[1].End)
+	}
+}
+
+func TestCompanionsExcludeSelfAndUnlikely(t *testing.T) {
+	ms := []Member{
+		member(1, "self", map[int]float64{16: 1}),
+		member(2, "late", map[int]float64{17: 0.6}), // likely only in the second hour of the range
+		member(3, "best", map[int]float64{16: 0.9}),
+		member(4, "unlikely", map[int]float64{16: 0.4}),
+		member(5, "outside", map[int]float64{19: 0.9}),
+	}
+	if got := strings.Join(companions(ms, 1, 16, 18, 0.5), ","); got != "best,late" {
+		t.Errorf("got %q, want best,late", got)
 	}
 }
 
 func TestChooseKeepsTheFirstOnTie(t *testing.T) {
 	cands := []Candidate{
-		{Name: "カタン", Scores: hours(map[int]float64{16: 0.6}), Interested: []uint{1}},
-		{Name: "ボドゲ", Scores: hours(map[int]float64{16: 0.6}), Interested: []uint{1}},
+		{Name: "カタン", Scores: hours(map[int]float64{16: 0.6}), Interested: []Member{member(1, "a", nil)}},
+		{Name: "ボドゲ", Scores: hours(map[int]float64{16: 0.6}), Interested: []Member{member(1, "a", nil)}},
 	}
-	if got := Choose(cands, 0.5); len(got) != 1 || got[0].Name != "カタン" {
+	if got := Choose(cands, 0.5, 0.5); len(got) != 1 || got[0].Name != "カタン" {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -66,6 +94,9 @@ func TestChooseKeepsTheFirstOnTie(t *testing.T) {
 func TestLineAndDayLabel(t *testing.T) {
 	if got := Line("明日", Pick{Name: "カタン", Start: 16, End: 18}); got != "明日 16〜18 時にカタンができそう" {
 		t.Errorf("line = %q", got)
+	}
+	if got := Line("明日", Pick{Name: "カタン", Start: 16, End: 18, With: []string{"tada", "enami"}}); got != "明日 16〜18 時にカタンができそう（一緒にできそう：tada、enami）" {
+		t.Errorf("line with members = %q", got)
 	}
 	jst := time.FixedZone("JST", 9*60*60)
 	mon := time.Date(2026, 12, 28, 18, 0, 0, 0, jst) // Monday
