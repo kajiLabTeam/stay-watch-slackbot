@@ -1,221 +1,93 @@
 package service
 
 import (
-	"fmt"
-	"sort"
-	"strings"
+	"log"
 	"time"
 
+	"github.com/kajiLabTeam/stay-watch-predict/score"
+	"github.com/kajiLabTeam/stay-watch-slackbot/config"
+	"github.com/kajiLabTeam/stay-watch-slackbot/forecast"
 	"github.com/kajiLabTeam/stay-watch-slackbot/model"
+	"github.com/kajiLabTeam/stay-watch-slackbot/notify"
 )
 
-// EventActivity は各イベントの活動情報を保持する
-type EventActivity struct {
-	EventID           uint
-	EventName         string
-	RecommendedRanges []TimeRange
-	FilteredUsers     []model.User
-	Predictions       []Prediction
+// 通知（GET /notification）は、対象の曜日（既定は翌日）の各時間帯の成立スコアで、送る活動を選ぶ。
+//
+//   - 成立スコア = P(関心者の在室人数 ≥ 最低人数) × その時間帯に 20 分以上続けて行っている確率。
+//     board の hours[].scores と同じ計算。ただし在室確率は、今日の状況を使わず、
+//     backend の曜日の予測（/prediction/day）から求める（score.Tomorrow）
+//   - 対象は、個別の活動と、グループ（遊び・ボドゲ・Switch など）
+//   - ユーザごとに、関心のある活動・グループのうち、スコアが最大のものを 1 つ選ぶ。
+//     その最大がしきい値（NOTIFY_SCORE_THRESHOLD、既定 0.5）未満なら送らない
+//   - 文面は「明日 16〜18 時にカタンができそう（一緒にできそう：tada、enami）」の 1 行。
+//     時間帯は、最大の時間帯から前後に、しきい値以上が続く範囲。一緒にできそうな人は、本人以外の関心者で、
+//     その時間帯のどこかで在室確率が 0.5 以上（board の likelyMembers と同じ基準）の人
+
+// Notification は 1 人に送る通知
+type Notification struct {
+	User    model.User
+	Message string
 }
 
-// NotifyByEvent はイベントベースの通知を生成する
-func NotifyByEvent(targetWeekday time.Weekday) ([]model.User, map[int]map[int][]string) {
-	userMessages := make(map[int]map[int][]string)
-
+// NotifyByScore は、曜日 weekday について通知するユーザと文面を返す（ユーザ ID 順）。
+// dayLabel は文面の日の呼び方（「明日」「月曜」など。notify.DayLabel で作る）
+func NotifyByScore(weekday time.Weekday, dayLabel string) ([]Notification, error) {
 	var e model.Event
 	events, err := e.ReadAllWithUsers()
 	if err != nil {
-		var u model.User
-		users, _ := u.ReadAll()
-		return users, userMessages
+		return nil, err
 	}
-
-	userEventActivities := collectUserEventActivities(events, targetWeekday)
-
-	for userID, activities := range userEventActivities {
-		msg := buildUserNotificationMessage(userID, activities)
-		if msg == "" {
-			continue
-		}
-		if userMessages[int(userID)] == nil {
-			userMessages[int(userID)] = make(map[int][]string)
-		}
-		eventID := int(activities[0].EventID)
-		userMessages[int(userID)][eventID] = append(userMessages[int(userID)][eventID], msg)
-	}
-
-	var u model.User
-	users, _ := u.ReadAll()
-	return users, userMessages
-}
-
-// collectUserEventActivities は各イベントを処理し、ユーザーごとの活動情報を収集する
-func collectUserEventActivities(events []model.Event, targetWeekday time.Weekday) map[uint][]EventActivity {
-	userEventActivities := make(map[uint][]EventActivity)
-
-	for _, event := range events {
-		activity, eventUsers, ok := processEvent(event, targetWeekday)
-		if !ok {
-			continue
-		}
-		for _, eventUser := range eventUsers {
-			userEventActivities[eventUser.ID] = append(userEventActivities[eventUser.ID], activity)
-		}
-	}
-
-	return userEventActivities
-}
-
-// processEvent は1イベントの活動確率・推奨時間を計算し、EventActivityを返す
-func processEvent(event model.Event, targetWeekday time.Weekday) (EventActivity, []model.User, bool) {
-	probability, err := GetActivityProbability(event.ID, targetWeekday, "17:59")
-	if err != nil || probability < 0.30 {
-		return EventActivity{}, nil, false
-	}
-
-	activityRange, err := getActivityTimeRange(event.ID, targetWeekday)
+	targets := scoreTargets(events)
+	people, err := fetchPeopleDay(stayWatchIDs(targets), weekday)
 	if err != nil {
-		return EventActivity{}, nil, false
+		return nil, err
+	}
+	members := make(map[int64]score.Member, len(people))
+	for id, p := range people {
+		members[id] = forecast.MemberTomorrow(p)
 	}
 
-	var eventUsers []model.User
-	for _, eu := range event.EventUsers {
-		eventUsers = append(eventUsers, eu.User)
-	}
-	if len(eventUsers) == 0 {
-		return EventActivity{}, nil, false
-	}
-
-	probs := GetStayWatchProbability(eventUsers, targetWeekday)
-	filtered := filterByThreshold(probs, 0.3)
-	if len(filtered) == 0 {
-		return EventActivity{}, nil, false
-	}
-
-	visitTimes := fetchPredictionTime(filtered, targetWeekday, "visit")
-	departureTimes := fetchPredictionTime(filtered, targetWeekday, "departure")
-	predictions := mergePredictions(visitTimes, departureTimes)
-
-	occupancyRanges := findOverlappingRanges(predictions, eventUsers, event.MinNumber)
-	if len(occupancyRanges) == 0 {
-		return EventActivity{}, nil, false
-	}
-
-	recommendedRanges := calculateRecommendedTimeRanges(activityRange, occupancyRanges)
-	if len(recommendedRanges) == 0 {
-		return EventActivity{}, nil, false
-	}
-
-	activity := EventActivity{
-		EventID:           event.ID,
-		EventName:         event.Name,
-		RecommendedRanges: recommendedRanges,
-		FilteredUsers:     filtered,
-		Predictions:       predictions,
-	}
-	return activity, eventUsers, true
-}
-
-// aggregateActivities は複数のEventActivityからヘッダー・ユーザー・予測情報を集約する
-func aggregateActivities(activities []EventActivity) ([]string, []model.User, []Prediction) {
-	var headers []string
-	allUsers := make(map[int64]model.User)
-	var allPredictions []Prediction
-
-	for _, activity := range activities {
-		for _, r := range activity.RecommendedRanges {
-			headers = append(headers, fmt.Sprintf("%s〜%s  `%s`", r.Start, r.End, activity.EventName))
-		}
-		for _, user := range activity.FilteredUsers {
-			allUsers[user.StayWatchID] = user
-		}
-		allPredictions = append(allPredictions, activity.Predictions...)
-	}
-
-	var uniqueUsers []model.User
-	for _, user := range allUsers {
-		uniqueUsers = append(uniqueUsers, user)
-	}
-
-	return headers, uniqueUsers, allPredictions
-}
-
-// buildUserNotificationMessage はユーザー1人分の通知メッセージを生成する
-func buildUserNotificationMessage(userID uint, activities []EventActivity) string {
-	if len(activities) == 0 {
-		return ""
-	}
-
-	receiverActivityEventIDs := getUserActivityEventIDs(userID)
-	headers, uniqueUsers, allPredictions := aggregateActivities(activities)
-
-	commonActivityUsers := filterByCommonActivities(uniqueUsers, receiverActivityEventIDs, userID)
-	if len(commonActivityUsers) == 0 {
-		return ""
-	}
-
-	sort.Slice(commonActivityUsers, func(i, j int) bool {
-		return commonActivityUsers[i].Name < commonActivityUsers[j].Name
-	})
-
-	var msgBuilder strings.Builder
-	for _, header := range headers {
-		msgBuilder.WriteString(header + "\n")
-	}
-	msgBuilder.WriteString("\n来そうな人↓\n")
-
-	activityTagsCache := buildActivityTagsCache(commonActivityUsers)
-
-	for _, user := range commonActivityUsers {
-		visit, departure, found := findPredictionForUser(user.StayWatchID, allPredictions)
-		if !found {
+	users := map[uint]model.User{}
+	var cands []notify.Candidate
+	for _, t := range targets {
+		day, err := activityDay(t.eventIDs, weekday, t.options())
+		if err != nil {
+			log.Printf("notification: %s %d: %v", t.kind, t.id, err)
 			continue
 		}
-		userLine := formatUserLine(user.Name, activityTagsCache[user.ID], visit, departure)
-		msgBuilder.WriteString(userLine + "\n")
-	}
-
-	return msgBuilder.String()
-}
-
-// buildActivityTagsCache はユーザーリストの活動タグを一括取得してキャッシュを返す
-func buildActivityTagsCache(users []model.User) map[uint][]string {
-	cache := make(map[uint][]string)
-	for _, user := range users {
-		tags, err := getUserActivityTags(user.ID)
-		if err != nil {
-			tags = []string{}
+		scores, presence := hourlyScores(t, day, members)
+		c := notify.Candidate{Name: t.name, Scores: scores}
+		for i, u := range t.interested {
+			users[u.ID] = u
+			c.Interested = append(c.Interested, notify.Member{ID: u.ID, Name: u.Name, Presence: presence[i]})
 		}
-		cache[user.ID] = tags
+		cands = append(cands, c)
 	}
-	return cache
+
+	picks := notify.Choose(cands, config.Notify.ScoreThreshold, score.LikelyThreshold)
+	out := make([]Notification, 0, len(picks))
+	for _, p := range picks {
+		out = append(out, Notification{User: users[p.UserID], Message: notify.Line(dayLabel, p)})
+	}
+	return out, nil
 }
 
-// findPredictionForUser はユーザーの予測滞在時間を検索する
-func findPredictionForUser(stayWatchID int64, predictions []Prediction) (visit, departure string, found bool) {
-	for _, p := range predictions {
-		if p.UserID == stayWatchID {
-			return p.Visit, p.Departure, true
-		}
+// hourlyScores は 0〜23 時の各時間帯の成立スコアと、関心者ごと（t.interested の順）の在室確率
+func hourlyScores(t scoreTarget, day forecast.ActivityDay, members map[int64]score.Member) ([]float64, [][]float64) {
+	scores := make([]float64, forecast.Hours)
+	presence := make([][]float64, len(t.interested))
+	for i := range presence {
+		presence[i] = make([]float64, forecast.Hours)
 	}
-	return "", "", false
-}
-
-// formatUserLine はユーザー情報を1行のフォーマットされた文字列にする
-func formatUserLine(userName string, activityTags []string, visit, departure string) string {
-	var tagsStr string
-	if len(activityTags) > 0 {
-		for i, tag := range activityTags {
-			if i > 0 {
-				tagsStr += " "
+	for h := range forecast.Hours {
+		ps := make([]float64, len(t.interested))
+		for i, u := range t.interested {
+			if m, ok := members[u.StayWatchID]; ok {
+				ps[i] = score.Presence(m, h, 0)
 			}
-			tagsStr += fmt.Sprintf("`%s`", tag)
+			presence[i][h] = ps[i]
 		}
+		scores[h] = score.Score(ps, t.minNumber, day.Ongoing[h])
 	}
-
-	// タグがある場合とない場合でスペースを調整
-	if tagsStr != "" {
-		return fmt.Sprintf("%s %s  %s~%s", userName, tagsStr, visit, departure)
-	}
-	return fmt.Sprintf("%s  %s~%s", userName, visit, departure)
+	return scores, presence
 }

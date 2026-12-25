@@ -49,22 +49,31 @@ type remainingVisitResponse struct {
 	} `json:"result"`
 }
 
-// fetchPeopleToday は backend から、各ユーザの今日の予測と状況を取得する（キーは StayWatch ID）
-func fetchPeopleToday(ids []int64, now time.Time) (map[int64]forecast.PersonToday, error) {
+// fetchPeopleDay は backend から、各ユーザの曜日 weekday の予測を取得する（キーは StayWatch ID）
+func fetchPeopleDay(ids []int64, weekday time.Weekday) (map[int64]forecast.PersonToday, error) {
 	out := make(map[int64]forecast.PersonToday, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
 	var day dayPredictionResponse
-	if err := stayWatchClient.Get(buildStayWatchURL(staywatch.Day, ids, toMySQLWeekday(now.Weekday()), ""), &day); err != nil {
-		return nil, err
-	}
-	var rem remainingVisitResponse
-	if err := stayWatchClient.Get(buildStayWatchURL(staywatch.Remaining, ids, -1, now.Format("15:04")), &rem); err != nil {
+	if err := stayWatchClient.Get(buildStayWatchURL(staywatch.Day, ids, toMySQLWeekday(weekday), ""), &day); err != nil {
 		return nil, err
 	}
 	for _, d := range day.Result {
 		out[d.UserID] = forecast.PersonToday{Rate: d.Rate, VisitCDF: d.VisitCDF, DepartureCDF: d.DepartureCDF}
+	}
+	return out, nil
+}
+
+// fetchPeopleToday は backend から、各ユーザの今日の予測と状況を取得する（キーは StayWatch ID）
+func fetchPeopleToday(ids []int64, now time.Time) (map[int64]forecast.PersonToday, error) {
+	out, err := fetchPeopleDay(ids, now.Weekday())
+	if err != nil || len(ids) == 0 {
+		return out, err
+	}
+	var rem remainingVisitResponse
+	if err := stayWatchClient.Get(buildStayWatchURL(staywatch.Remaining, ids, -1, now.Format("15:04")), &rem); err != nil {
+		return nil, err
 	}
 	for _, r := range rem.Result {
 		p := out[r.UserID]
@@ -131,6 +140,29 @@ func scoreTargets(events []model.Event) []scoreTarget {
 	return out
 }
 
+// options は予測の設定。個別の活動とグループで事前分布を変える
+func (t scoreTarget) options() forecast.Options {
+	if t.kind == "group" {
+		return forecast.GroupOptions
+	}
+	return forecast.IndividualOptions
+}
+
+// stayWatchIDs は対象の関心者の StayWatch ID（重複なし）
+func stayWatchIDs(targets []scoreTarget) []int64 {
+	seen := map[int64]bool{}
+	var ids []int64
+	for _, t := range targets {
+		for _, u := range t.interested {
+			if u.StayWatchID > 0 && !seen[u.StayWatchID] {
+				seen[u.StayWatchID] = true
+				ids = append(ids, u.StayWatchID)
+			}
+		}
+	}
+	return ids
+}
+
 func eventUsers(ev model.Event) []model.User {
 	users := make([]model.User, 0, len(ev.EventUsers))
 	for _, eu := range ev.EventUsers {
@@ -145,17 +177,7 @@ func attachBoardScores(hours []BoardHour, events []model.Event, now time.Time) {
 		return
 	}
 	targets := scoreTargets(events)
-	idSet := map[int64]bool{}
-	var ids []int64
-	for _, t := range targets {
-		for _, u := range t.interested {
-			if u.StayWatchID > 0 && !idSet[u.StayWatchID] {
-				idSet[u.StayWatchID] = true
-				ids = append(ids, u.StayWatchID)
-			}
-		}
-	}
-	people, err := fetchPeopleToday(ids, now)
+	people, err := fetchPeopleToday(stayWatchIDs(targets), now)
 	if err != nil {
 		log.Printf("board scores: fetch predictions: %v", err)
 		return
@@ -167,7 +189,7 @@ func attachBoardScores(hours []BoardHour, events []model.Event, now time.Time) {
 	}
 
 	for _, t := range targets {
-		day, err := activityDay(t.eventIDs, now.Weekday())
+		day, err := activityDay(t.eventIDs, now.Weekday(), t.options())
 		if err != nil {
 			log.Printf("board scores: %s %d: %v", t.kind, t.id, err)
 			continue
