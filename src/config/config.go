@@ -91,7 +91,9 @@ type BoardThresholds struct {
 	TopN int
 	// ScoreFloor は出す成立スコアの下限。仮の値（既定 0.05）で、検証で決める
 	ScoreFloor float64
-	// Absent はまだ来ていない人を「もう来ない」とみなす、これから来る確率の上限 θ_不在（board・schedule 共通）
+	// Absent はまだ来ていない人を「もう来ない」とみなす、これから来る確率の上限 θ_不在（board・schedule 共通）。
+	// 既定 0.2：評価実験（2026-10〜12）で、判定後に実際に来た割合（誤判定率）が 4.5% と 5% 以下に収まる最大の候補
+	// （候補 0.05・0.1・0.2）。来なかった場面の 86% を判定できる
 	Absent float64
 }
 
@@ -175,7 +177,7 @@ func init() {
 	Board = BoardThresholds{
 		TopN:       getEnvInt("BOARD_TOP_N", 3),
 		ScoreFloor: getEnvFloat("BOARD_SCORE_FLOOR", 0.05),
-		Absent:     getEnvFloat("BOARD_ABSENT_THRESHOLD", 0.1),
+		Absent:     getEnvFloat("BOARD_ABSENT_THRESHOLD", 0.2),
 	}
 
 	Schedule = ScheduleConfig{
