@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kajiLabTeam/stay-watch-slackbot/board"
 	"github.com/kajiLabTeam/stay-watch-slackbot/lib"
 	"github.com/kajiLabTeam/stay-watch-slackbot/service"
 	"gorm.io/gorm"
@@ -299,19 +300,44 @@ func PostRegisterLogs(c *gin.Context) {
 
 // GetBoard は共有モニター(moment-board)用の集約表示データを取得するAPIハンドラー
 // @Summary 共有モニター用の表示データを取得
+// @Description 今日の、現在時刻から最大 4 時間ぶん（11〜19 時）のタイムライン。活動・グループは、その時間帯に始まりそうなもの（成立スコア = P(関心者の在室人数 ≥ 最低人数) × 始まる確率）。個別の活動は上位 N 件、グループ（遊び・デジタル・アナログ）は別のフィールド
 // @Tags board
 // @Produce json
 // @Success 200 {object} service.BoardData
 // @Failure 500 {object} map[string]interface{}
 // @Router /api/board [get]
 func GetBoard(c *gin.Context) {
-	board, err := service.GetBoardData()
+	data, err := service.GetBoardData()
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	c.JSON(http.StatusOK, board)
+	c.JSON(http.StatusOK, data)
+}
+
+// GetSchedule は PC・モバイルの画面用の表示データを取得するAPIハンドラー
+// @Summary PC・モバイル用の表示データを取得
+// @Description 選んだ曜日（月〜金）の 0〜23 時のタイムライン。活動・グループは、その時間帯に行われていそうなもの（成立スコア = P(関心者の在室人数 ≥ 最低人数) × 20 分以上続けて行われる確率）。今日の曜日なら今日の状況を反映する。形は GET /api/board の hours と同じ
+// @Tags board
+// @Produce json
+// @Param weekday query int false "0 = 月曜 … 4 = 金曜。省略時は、今日が平日なら今日、土日なら月曜"
+// @Success 200 {object} service.ScheduleData
+// @Failure 400 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
+// @Router /api/schedule [get]
+func GetSchedule(c *gin.Context) {
+	weekday, err := board.ScheduleWeekday(c.Query("weekday"), lib.NowJST())
+	if err != nil {
+		respondError(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	data, err := service.GetScheduleData(weekday)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, data)
 }
 
 // PostRefreshUserIcons は全ユーザのアイコンURLをSlackから取得し直してDBを更新するAPIハンドラー

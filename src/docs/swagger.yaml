@@ -117,7 +117,7 @@ definitions:
         type: string
         x-nullable: "true"
       members:
-        description: この活動に関心があり、かつその時間帯に在室していそうなメンバー
+        description: 参加できそうな人：関心を登録していて、その時間帯の在室確率が 0.5 以上の人（在室確率の高い順）
         items:
           $ref: '#/definitions/service.BoardPerson'
         type: array
@@ -127,8 +127,14 @@ definitions:
         type: integer
       name:
         description: 活動（イベント）名
-        example: 人狼
+        example: カタン
         type: string
+      score:
+        description: |-
+          成立スコア（0〜1）。board は P(関心者の在室人数 ≥ 最低人数) × その時間帯に始まる確率、
+          schedule は P(関心者の在室人数 ≥ 最低人数) × その時間帯に 20 分以上続けて行われる確率
+        example: 0.42
+        type: number
     type: object
   service.BoardData:
     properties:
@@ -137,7 +143,7 @@ definitions:
         example: "15:04"
         type: string
       hours:
-        description: 現在時刻から最大4時間ぶんのタイムライン（各時間帯に在室予測メンバーと成立しそうな活動を含む）
+        description: 現在時刻から最大 4 時間ぶん（11〜19 時）のタイムライン。活動はその時間帯に始まりそうなもの
         items:
           $ref: '#/definitions/service.BoardHour'
         type: array
@@ -146,27 +152,61 @@ definitions:
         - $ref: '#/definitions/service.BoardPresence'
         description: 在室情報
     type: object
+  service.BoardGroup:
+    properties:
+      id:
+        description: グループID
+        example: 1
+        type: integer
+      members:
+        description: 参加できそうな人：所属するどれかの活動に関心を登録していて、その時間帯の在室確率が 0.5 以上の人
+        items:
+          $ref: '#/definitions/service.BoardPerson'
+        type: array
+      minNumber:
+        description: 成立に必要な最低人数（所属する活動の最小）
+        example: 2
+        type: integer
+      name:
+        description: グループ名
+        example: 遊び
+        type: string
+      score:
+        description: 成立スコア（0〜1）
+        example: 0.61
+        type: number
+    type: object
   service.BoardHour:
     properties:
       activities:
-        description: この時間に成立しそうな活動一覧
+        description: 個別の活動。成立スコアの高い順に上位 N 件（下限未満は出さない）
         items:
           $ref: '#/definitions/service.BoardActivity'
         type: array
+      analog:
+        allOf:
+        - $ref: '#/definitions/service.BoardGroup'
+        description: アナログゲーム（グループ「ボドゲ」）。下限未満なら null
+        x-nullable: "true"
+      digital:
+        allOf:
+        - $ref: '#/definitions/service.BoardGroup'
+        description: デジタルゲーム（グループ「Switch」）。下限未満なら null
+        x-nullable: "true"
       hour:
         description: 時（JST、0〜23）
         example: 15
         type: integer
       people:
-        description: この時間に在室していそうな人一覧
+        description: その時間帯に在室していそうな人（在室確率 0.5 以上、高い順）
         items:
           $ref: '#/definitions/service.BoardPerson'
         type: array
-      scores:
-        description: 成立スコアの高い順の活動・グループ（統合計画の判定。activities の判定とは別）
-        items:
-          $ref: '#/definitions/service.BoardScore'
-        type: array
+      play:
+        allOf:
+        - $ref: '#/definitions/service.BoardGroup'
+        description: 遊び全体（グループ「遊び」）。下限未満なら null
+        x-nullable: "true"
     type: object
   service.BoardPerson:
     properties:
@@ -198,32 +238,25 @@ definitions:
         example: 山田太郎
         type: string
     type: object
-  service.BoardScore:
+  service.ScheduleData:
     properties:
-      id:
-        description: イベント ID またはグループ ID
-        example: 5
-        type: integer
-      likelyMembers:
-        description: 参加しそうな人：その時間帯の在室確率が 0.5 以上の関心者
+      currentTime:
+        description: データ生成時点の現在時刻（JST、"HH:MM"形式）
+        example: "15:04"
+        type: string
+      hours:
+        description: 0〜23 時のタイムライン。活動はその時間帯に行われていそうなもの
         items:
-          $ref: '#/definitions/service.BoardPerson'
+          $ref: '#/definitions/service.BoardHour'
         type: array
-      minNumber:
-        description: 成立に必要な最低人数（グループは所属活動の最小）
-        example: 3
+      today:
+        description: 今日の曜日なら true。そのときは今日の状況（在室中・一時退室中・もう来ない）を反映する
+        example: true
+        type: boolean
+      weekday:
+        description: 曜日（0 = 月曜 … 4 = 金曜）
+        example: 0
         type: integer
-      name:
-        example: カタン
-        type: string
-      score:
-        description: 成立スコア = P(関心者の在室人数 ≥ 最低人数) × その時間帯に行っている確率
-        example: 0.42
-        type: number
-      type:
-        description: '"activity" または "group"'
-        example: activity
-        type: string
     type: object
 info:
   contact: {}
@@ -325,6 +358,8 @@ paths:
       - activity-groups
   /api/board:
     get:
+      description: 今日の、現在時刻から最大 4 時間ぶん（11〜19 時）のタイムライン。活動・グループは、その時間帯に始まりそうなもの（成立スコア
+        = P(関心者の在室人数 ≥ 最低人数) × 始まる確率）。個別の活動は上位 N 件、グループ（遊び・デジタル・アナログ）は別のフィールド
       produces:
       - application/json
       responses:
@@ -447,6 +482,36 @@ paths:
       summary: ログを一括登録
       tags:
       - logs
+  /api/schedule:
+    get:
+      description: 選んだ曜日（月〜金）の 0〜23 時のタイムライン。活動・グループは、その時間帯に行われていそうなもの（成立スコア =
+        P(関心者の在室人数 ≥ 最低人数) × 20 分以上続けて行われる確率）。今日の曜日なら今日の状況を反映する。形は GET /api/board
+        の hours と同じ
+      parameters:
+      - description: 0 = 月曜 … 4 = 金曜。省略時は、今日が平日なら今日、土日なら月曜
+        in: query
+        name: weekday
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/service.ScheduleData'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      summary: PC・モバイル用の表示データを取得
+      tags:
+      - board
   /api/statuses:
     get:
       produces:

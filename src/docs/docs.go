@@ -151,6 +151,7 @@ const docTemplate = `{
         },
         "/api/board": {
             "get": {
+                "description": "今日の、現在時刻から最大 4 時間ぶん（11〜19 時）のタイムライン。活動・グループは、その時間帯に始まりそうなもの（成立スコア = P(関心者の在室人数 ≥ 最低人数) × 始まる確率）。個別の活動は上位 N 件、グループ（遊び・デジタル・アナログ）は別のフィールド",
                 "produces": [
                     "application/json"
                 ],
@@ -315,6 +316,48 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/schedule": {
+            "get": {
+                "description": "選んだ曜日（月〜金）の 0〜23 時のタイムライン。活動・グループは、その時間帯に行われていそうなもの（成立スコア = P(関心者の在室人数 ≥ 最低人数) × 20 分以上続けて行われる確率）。今日の曜日なら今日の状況を反映する。形は GET /api/board の hours と同じ",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "board"
+                ],
+                "summary": "PC・モバイル用の表示データを取得",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "0 = 月曜 … 4 = 金曜。省略時は、今日が平日なら今日、土日なら月曜",
+                        "name": "weekday",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.ScheduleData"
                         }
                     },
                     "400": {
@@ -576,7 +619,7 @@ const docTemplate = `{
                     "example": "https://example.com/daycast/events/5.png"
                 },
                 "members": {
-                    "description": "この活動に関心があり、かつその時間帯に在室していそうなメンバー",
+                    "description": "参加できそうな人：関心を登録していて、その時間帯の在室確率が 0.5 以上の人（在室確率の高い順）",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/service.BoardPerson"
@@ -590,7 +633,12 @@ const docTemplate = `{
                 "name": {
                     "description": "活動（イベント）名",
                     "type": "string",
-                    "example": "人狼"
+                    "example": "カタン"
+                },
+                "score": {
+                    "description": "成立スコア（0〜1）。board は P(関心者の在室人数 ≥ 最低人数) × その時間帯に始まる確率、\nschedule は P(関心者の在室人数 ≥ 最低人数) × その時間帯に 20 分以上続けて行われる確率",
+                    "type": "number",
+                    "example": 0.42
                 }
             }
         },
@@ -603,7 +651,7 @@ const docTemplate = `{
                     "example": "15:04"
                 },
                 "hours": {
-                    "description": "現在時刻から最大4時間ぶんのタイムライン（各時間帯に在室予測メンバーと成立しそうな活動を含む）",
+                    "description": "現在時刻から最大 4 時間ぶん（11〜19 時）のタイムライン。活動はその時間帯に始まりそうなもの",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/service.BoardHour"
@@ -619,15 +667,65 @@ const docTemplate = `{
                 }
             }
         },
+        "service.BoardGroup": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "グループID",
+                    "type": "integer",
+                    "example": 1
+                },
+                "members": {
+                    "description": "参加できそうな人：所属するどれかの活動に関心を登録していて、その時間帯の在室確率が 0.5 以上の人",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.BoardPerson"
+                    }
+                },
+                "minNumber": {
+                    "description": "成立に必要な最低人数（所属する活動の最小）",
+                    "type": "integer",
+                    "example": 2
+                },
+                "name": {
+                    "description": "グループ名",
+                    "type": "string",
+                    "example": "遊び"
+                },
+                "score": {
+                    "description": "成立スコア（0〜1）",
+                    "type": "number",
+                    "example": 0.61
+                }
+            }
+        },
         "service.BoardHour": {
             "type": "object",
             "properties": {
                 "activities": {
-                    "description": "この時間に成立しそうな活動一覧",
+                    "description": "個別の活動。成立スコアの高い順に上位 N 件（下限未満は出さない）",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/service.BoardActivity"
                     }
+                },
+                "analog": {
+                    "description": "アナログゲーム（グループ「ボドゲ」）。下限未満なら null",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/service.BoardGroup"
+                        }
+                    ],
+                    "x-nullable": "true"
+                },
+                "digital": {
+                    "description": "デジタルゲーム（グループ「Switch」）。下限未満なら null",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/service.BoardGroup"
+                        }
+                    ],
+                    "x-nullable": "true"
                 },
                 "hour": {
                     "description": "時（JST、0〜23）",
@@ -635,18 +733,20 @@ const docTemplate = `{
                     "example": 15
                 },
                 "people": {
-                    "description": "この時間に在室していそうな人一覧",
+                    "description": "その時間帯に在室していそうな人（在室確率 0.5 以上、高い順）",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/service.BoardPerson"
                     }
                 },
-                "scores": {
-                    "description": "成立スコアの高い順の活動・グループ（統合計画の判定。activities の判定とは別）",
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/service.BoardScore"
-                    }
+                "play": {
+                    "description": "遊び全体（グループ「遊び」）。下限未満なら null",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/service.BoardGroup"
+                        }
+                    ],
+                    "x-nullable": "true"
                 }
             }
         },
@@ -692,39 +792,30 @@ const docTemplate = `{
                 }
             }
         },
-        "service.BoardScore": {
+        "service.ScheduleData": {
             "type": "object",
             "properties": {
-                "id": {
-                    "description": "イベント ID またはグループ ID",
-                    "type": "integer",
-                    "example": 5
+                "currentTime": {
+                    "description": "データ生成時点の現在時刻（JST、\"HH:MM\"形式）",
+                    "type": "string",
+                    "example": "15:04"
                 },
-                "likelyMembers": {
-                    "description": "参加しそうな人：その時間帯の在室確率が 0.5 以上の関心者",
+                "hours": {
+                    "description": "0〜23 時のタイムライン。活動はその時間帯に行われていそうなもの",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.BoardPerson"
+                        "$ref": "#/definitions/service.BoardHour"
                     }
                 },
-                "minNumber": {
-                    "description": "成立に必要な最低人数（グループは所属活動の最小）",
+                "today": {
+                    "description": "今日の曜日なら true。そのときは今日の状況（在室中・一時退室中・もう来ない）を反映する",
+                    "type": "boolean",
+                    "example": true
+                },
+                "weekday": {
+                    "description": "曜日（0 = 月曜 … 4 = 金曜）",
                     "type": "integer",
-                    "example": 3
-                },
-                "name": {
-                    "type": "string",
-                    "example": "カタン"
-                },
-                "score": {
-                    "description": "成立スコア = P(関心者の在室人数 ≥ 最低人数) × その時間帯に行っている確率",
-                    "type": "number",
-                    "example": 0.42
-                },
-                "type": {
-                    "description": "\"activity\" または \"group\"",
-                    "type": "string",
-                    "example": "activity"
+                    "example": 0
                 }
             }
         }

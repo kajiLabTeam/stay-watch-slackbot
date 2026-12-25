@@ -2,30 +2,15 @@ package service
 
 import (
 	"log"
-	"sort"
 	"time"
 
 	"github.com/kajiLabTeam/stay-watch-predict/score"
+	"github.com/kajiLabTeam/stay-watch-slackbot/board"
 	"github.com/kajiLabTeam/stay-watch-slackbot/config"
 	"github.com/kajiLabTeam/stay-watch-slackbot/forecast"
 	"github.com/kajiLabTeam/stay-watch-slackbot/lib"
 	"github.com/kajiLabTeam/stay-watch-slackbot/model"
 )
-
-// BoardScore はある時間帯の、活動（またはグループ）の成立スコア
-type BoardScore struct {
-	// "activity" または "group"
-	Type string `json:"type" example:"activity"`
-	// イベント ID またはグループ ID
-	ID   uint   `json:"id" example:"5"`
-	Name string `json:"name" example:"カタン"`
-	// 成立に必要な最低人数（グループは所属活動の最小）
-	MinNumber int `json:"minNumber" example:"3"`
-	// 成立スコア = P(関心者の在室人数 ≥ 最低人数) × その時間帯に行っている確率
-	Score float64 `json:"score" example:"0.42"`
-	// 参加しそうな人：その時間帯の在室確率が 0.5 以上の関心者
-	LikelyMembers []BoardPerson `json:"likelyMembers"`
-}
 
 // dayPredictionResponse は backend の GET /prediction/day の応答
 type dayPredictionResponse struct {
@@ -94,6 +79,7 @@ type scoreTarget struct {
 	kind       string
 	id         uint
 	name       string
+	imageKey   *string
 	minNumber  int
 	eventIDs   []uint
 	interested []model.User
@@ -105,7 +91,7 @@ func scoreTargets(events []model.Event) []scoreTarget {
 	var out []scoreTarget
 	for _, ev := range events {
 		byID[ev.ID] = ev
-		out = append(out, scoreTarget{kind: "activity", id: ev.ID, name: ev.Name, minNumber: ev.MinNumber, eventIDs: []uint{ev.ID}, interested: eventUsers(ev)})
+		out = append(out, scoreTarget{kind: "activity", id: ev.ID, name: ev.Name, imageKey: ev.ImageKey, minNumber: ev.MinNumber, eventIDs: []uint{ev.ID}, interested: eventUsers(ev)})
 	}
 	var g model.ActivityGroup
 	groups, err := g.ReadAll()
@@ -171,55 +157,178 @@ func eventUsers(ev model.Event) []model.User {
 	return users
 }
 
-// attachBoardScores は hours の各列に成立スコアを付ける。backend から予測を取れないときは空のままにする
-func attachBoardScores(hours []BoardHour, events []model.Event, now time.Time) {
-	if len(hours) == 0 {
-		return
+// timeline は board・schedule のタイムラインの作り方
+type timeline struct {
+	hours   []int
+	weekday time.Weekday
+	// live なら今日の状況（在室中・一時退室中・まだ来ていない・もう来ない）で在室確率を補正する。
+	// そうでなければ曜日の予測だけを使う
+	live bool
+	now  time.Time
+	// ongoing なら「20 分以上続けて行われる確率」、そうでなければ「始まる確率」でスコアを出す
+	ongoing bool
+	topN    int
+	floor   float64
+}
+
+// buildTimeline は各時間帯の、在室していそうな人と、成立スコアで選んだ活動・グループを返す。
+// backend から予測を取れないときは、人と活動を空にして返す
+func buildTimeline(v timeline) ([]BoardHour, error) {
+	out := make([]BoardHour, len(v.hours))
+	for i, h := range v.hours {
+		out[i] = BoardHour{Hour: h, People: []BoardPerson{}, Activities: []BoardActivity{}}
+	}
+	if len(v.hours) == 0 {
+		return out, nil
+	}
+	var e model.Event
+	events, err := e.ReadAllWithUsers()
+	if err != nil {
+		return nil, err
+	}
+	var u model.User
+	users, err := u.ReadAll()
+	if err != nil {
+		log.Printf("timeline: read users: %v", err)
+		users = nil
 	}
 	targets := scoreTargets(events)
-	people, err := fetchPeopleToday(stayWatchIDs(targets), now)
-	if err != nil {
-		log.Printf("board scores: fetch predictions: %v", err)
-		return
+
+	ids := stayWatchIDs(targets)
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		seen[id] = true
 	}
-	nowMin := float64(now.Hour()*60 + now.Minute())
+	for _, usr := range users {
+		if usr.StayWatchID > 0 && !seen[usr.StayWatchID] {
+			seen[usr.StayWatchID] = true
+			ids = append(ids, usr.StayWatchID)
+		}
+	}
+	var people map[int64]forecast.PersonToday
+	if v.live {
+		people, err = fetchPeopleToday(ids, v.now)
+	} else {
+		people, err = fetchPeopleDay(ids, v.weekday)
+	}
+	if err != nil {
+		log.Printf("timeline: fetch predictions: %v", err)
+		return out, nil
+	}
+	nowMin := float64(v.now.Hour()*60 + v.now.Minute())
 	members := make(map[int64]score.Member, len(people))
 	for id, p := range people {
-		members[id] = forecast.Member(p, nowMin, config.Board.Absent)
+		if v.live {
+			members[id] = forecast.Member(p, nowMin, config.Board.Absent)
+		} else {
+			members[id] = forecast.MemberTomorrow(p)
+		}
+	}
+	presence := func(stayWatchID int64, hour int) float64 {
+		m, ok := members[stayWatchID]
+		if !ok {
+			return 0
+		}
+		return score.Presence(m, hour, nowMin)
+	}
+	likely := func(us []model.User, hour int) []BoardPerson {
+		type cand struct {
+			user model.User
+			p    float64
+		}
+		cs := make([]cand, 0, len(us))
+		for _, usr := range us {
+			cs = append(cs, cand{usr, presence(usr.StayWatchID, hour)})
+		}
+		ps := []BoardPerson{}
+		for _, c := range board.Likely(cs, func(c cand) float64 { return c.p }, score.LikelyThreshold) {
+			ps = append(ps, newBoardPerson(c.user))
+		}
+		return ps
 	}
 
-	for _, t := range targets {
-		day, err := activityDay(t.eventIDs, now.Weekday(), t.options())
-		if err != nil {
-			log.Printf("board scores: %s %d: %v", t.kind, t.id, err)
-			continue
+	var withID []model.User
+	for _, usr := range users {
+		if usr.StayWatchID > 0 {
+			withID = append(withID, usr)
 		}
-		for i := range hours {
-			h := hours[i].Hour
-			ps := make([]float64, 0, len(t.interested))
-			likely := []BoardPerson{}
-			for _, u := range t.interested {
-				m, ok := members[u.StayWatchID]
-				if !ok {
-					ps = append(ps, 0)
-					continue
-				}
-				p := score.Presence(m, h, nowMin)
-				ps = append(ps, p)
-				if p >= score.LikelyThreshold {
-					likely = append(likely, newBoardPerson(u))
-				}
-			}
-			s := score.Score(ps, t.minNumber, day.Ongoing[h])
-			if s <= 0 || s < config.Board.ScoreDisplay {
+	}
+	for i, h := range v.hours {
+		out[i].People = likely(withID, h)
+	}
+
+	acts := make([][]BoardActivity, len(v.hours))
+	for _, t := range targets {
+		kind := board.KindNone
+		if t.kind == "group" {
+			if kind = board.KindOf(t.name); kind == board.KindNone {
 				continue
 			}
-			hours[i].Scores = append(hours[i].Scores, BoardScore{
-				Type: t.kind, ID: t.id, Name: t.name, MinNumber: t.minNumber, Score: s, LikelyMembers: likely,
-			})
+		}
+		day, err := activityDay(t.eventIDs, v.weekday, t.options())
+		if err != nil {
+			log.Printf("timeline: %s %d: %v", t.kind, t.id, err)
+			continue
+		}
+		q := day.Start
+		if v.ongoing {
+			q = day.Ongoing
+		}
+		for i, h := range v.hours {
+			ps := make([]float64, len(t.interested))
+			for j, usr := range t.interested {
+				ps[j] = presence(usr.StayWatchID, h)
+			}
+			s := score.Score(ps, t.minNumber, q[h])
+			if s <= 0 || s < v.floor {
+				continue
+			}
+			if kind == board.KindNone {
+				acts[i] = append(acts[i], BoardActivity{
+					ID: t.id, Name: t.name, ImageURL: EventImageURL(t.imageKey), MinNumber: t.minNumber,
+					Score: s, Members: likely(t.interested, h),
+				})
+				continue
+			}
+			g := &BoardGroup{ID: t.id, Name: t.name, MinNumber: t.minNumber, Score: s, Members: likely(t.interested, h)}
+			field := &out[i].Play
+			switch kind {
+			case board.KindDigital:
+				field = &out[i].Digital
+			case board.KindAnalog:
+				field = &out[i].Analog
+			}
+			if *field == nil || (*field).Score < s {
+				*field = g
+			}
 		}
 	}
-	for i := range hours {
-		sort.SliceStable(hours[i].Scores, func(a, b int) bool { return hours[i].Scores[a].Score > hours[i].Scores[b].Score })
+	for i := range out {
+		out[i].Activities = board.Top(acts[i], func(a BoardActivity) float64 { return a.Score }, v.topN, v.floor)
 	}
+	return out, nil
+}
+
+// GetScheduleData は PC・モバイルの画面用の、曜日 weekday（月〜金）の 0〜23 時の表示データを返す。
+// 今日の曜日なら今日の状況を反映する
+func GetScheduleData(weekday time.Weekday) (ScheduleData, error) {
+	now := lib.NowJST()
+	live := weekday == now.Weekday()
+	hours := make([]int, 24)
+	for h := range hours {
+		hours[h] = h
+	}
+	tl, err := buildTimeline(timeline{
+		hours:   hours,
+		weekday: weekday,
+		live:    live,
+		now:     now,
+		ongoing: true,
+		topN:    config.Schedule.TopN,
+		floor:   config.Schedule.ScoreFloor,
+	})
+	if err != nil {
+		return ScheduleData{}, err
+	}
+	return ScheduleData{Weekday: toMySQLWeekday(weekday), Today: live, CurrentTime: now.Format("15:04"), Hours: tl}, nil
 }

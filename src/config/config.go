@@ -85,18 +85,20 @@ type ServerConfig struct {
 	TrustedProxies []string
 }
 
-// BoardThresholds はboard APIの来訪見込み閾値を保持する
+// BoardThresholds は board API（ダッシュボード）の設定
 type BoardThresholds struct {
-	// ArrivalLikely はレスポンスには出さないが、閾値の再調整余地を残すため保持する
-	ArrivalLikely float64
-	// ArrivalMaybe は「今日来そうな人」の足切りに使う
-	ArrivalMaybe float64
-	// ActivityProbability は時間帯別の活動成立判定に使うGMM活動確率のしきい値
-	ActivityProbability float64
-	// ScoreDisplay は hours[].scores に出す成立スコアの下限 θ_表示（値は未定。既定はほぼ 0 のものだけを除く 0.001）
-	ScoreDisplay float64
-	// Absent はまだ来ていない人を「もう来ない」とみなす、これから来る確率の上限 θ_不在
+	// TopN は時間帯ごとに出す個別の活動の数（既定 3）
+	TopN int
+	// ScoreFloor は出す成立スコアの下限。仮の値（既定 0.05）で、検証で決める
+	ScoreFloor float64
+	// Absent はまだ来ていない人を「もう来ない」とみなす、これから来る確率の上限 θ_不在（board・schedule 共通）
 	Absent float64
+}
+
+// ScheduleConfig は schedule API（PC・モバイル）の設定。項目の意味は BoardThresholds と同じ
+type ScheduleConfig struct {
+	TopN       int
+	ScoreFloor float64
 }
 
 // NotifyConfig は通知（GET /notification）の設定
@@ -139,6 +141,7 @@ var (
 	CORS       CORSConfig
 	Server     ServerConfig
 	Board      BoardThresholds
+	Schedule   ScheduleConfig
 	Notify     NotifyConfig
 	S3         S3Config
 	DB         DBConfig
@@ -170,11 +173,14 @@ func init() {
 	}
 
 	Board = BoardThresholds{
-		ArrivalLikely:       getEnvFloat("BOARD_ARRIVAL_LIKELY_THRESHOLD", 0.5),
-		ArrivalMaybe:        getEnvFloat("BOARD_ARRIVAL_MAYBE_THRESHOLD", 0.3),
-		ActivityProbability: getEnvFloat("BOARD_ACTIVITY_PROBABILITY_THRESHOLD", 0.3),
-		ScoreDisplay:        getEnvFloat("BOARD_SCORE_DISPLAY_THRESHOLD", 0.001),
-		Absent:              getEnvFloat("BOARD_ABSENT_THRESHOLD", 0.1),
+		TopN:       getEnvInt("BOARD_TOP_N", 3),
+		ScoreFloor: getEnvFloat("BOARD_SCORE_FLOOR", 0.05),
+		Absent:     getEnvFloat("BOARD_ABSENT_THRESHOLD", 0.1),
+	}
+
+	Schedule = ScheduleConfig{
+		TopN:       getEnvInt("SCHEDULE_TOP_N", 3),
+		ScoreFloor: getEnvFloat("SCHEDULE_SCORE_FLOOR", 0.05),
 	}
 
 	Notify = NotifyConfig{
