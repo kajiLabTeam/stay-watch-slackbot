@@ -2,25 +2,24 @@ package service
 
 import (
 	"log"
-	"time"
 
 	"github.com/kajiLabTeam/stay-watch-slackbot/config"
 	"github.com/kajiLabTeam/stay-watch-slackbot/lib"
 	"github.com/kajiLabTeam/stay-watch-slackbot/model"
 )
 
-// moment-board の src/types.ts を契約とするDTO群
+// board（ダッシュボード）と schedule（PC・モバイル）の応答。moment-board の src/types.ts を契約とする
 
 const (
-	// boardHourStart はタイムラインの最も早い時刻（この時刻より前は 11 時始まりに丸める）
+	// boardHourStart はダッシュボードのタイムラインの最も早い時刻（この時刻より前は 11 時始まりに丸める）
 	boardHourStart = 11
-	// boardHourEnd はタイムラインに出す最も遅い時刻。これを超える列は出さない
+	// boardHourEnd はダッシュボードのタイムラインに出す最も遅い時刻。これを超える列は出さない
 	boardHourEnd = 19
-	// boardHourCount はタイムラインに並べる列数
+	// boardHourCount はダッシュボードのタイムラインに並べる列数
 	boardHourCount = 4
 )
 
-// BoardPerson は来訪見込みのある人1件を表す
+// BoardPerson は人 1 人（参加できそうな人、在室していそうな人）
 type BoardPerson struct {
 	// ユーザー名
 	Name string `json:"name" example:"山田太郎"`
@@ -28,30 +27,51 @@ type BoardPerson struct {
 	AvatarURL string `json:"avatarUrl" example:"https://example.com/avatar.png"`
 }
 
-// BoardHour はタイムライン1時間ぶんの表示データを表す
-type BoardHour struct {
-	// 時（JST、0〜23）
-	Hour int `json:"hour" example:"15"`
-	// この時間に在室していそうな人一覧
-	People []BoardPerson `json:"people"`
-	// この時間に成立しそうな活動一覧
-	Activities []BoardActivity `json:"activities"`
-	// 成立スコアの高い順の活動・グループ（統合計画の判定。activities の判定とは別）
-	Scores []BoardScore `json:"scores"`
-}
-
-// BoardActivity はその時間帯に成立しそうな活動1件を表す
+// BoardActivity は個別の活動 1 件
 type BoardActivity struct {
 	// イベントID
 	ID uint `json:"id" example:"5"`
 	// 活動（イベント）名
-	Name string `json:"name" example:"人狼"`
+	Name string `json:"name" example:"カタン"`
 	// 活動の画像URL。未登録の場合は null
 	ImageURL *string `json:"imageUrl" example:"https://example.com/daycast/events/5.png" extensions:"x-nullable=true"`
 	// 活動の成立に必要な最低人数
 	MinNumber int `json:"minNumber" example:"3"`
-	// この活動に関心があり、かつその時間帯に在室していそうなメンバー
+	// 成立スコア（0〜1）。board は P(関心者の在室人数 ≥ 最低人数) × その時間帯に始まる確率、
+	// schedule は P(関心者の在室人数 ≥ 最低人数) × その時間帯に 20 分以上続けて行われる確率
+	Score float64 `json:"score" example:"0.42"`
+	// 参加できそうな人：関心を登録していて、その時間帯の在室確率が 0.5 以上の人（在室確率の高い順）
 	Members []BoardPerson `json:"members"`
+}
+
+// BoardGroup はグループ（遊び全体・デジタル・アナログ）1 件。項目の意味は BoardActivity と同じ
+type BoardGroup struct {
+	// グループID
+	ID uint `json:"id" example:"1"`
+	// グループ名
+	Name string `json:"name" example:"遊び"`
+	// 成立に必要な最低人数（所属する活動の最小）
+	MinNumber int `json:"minNumber" example:"2"`
+	// 成立スコア（0〜1）
+	Score float64 `json:"score" example:"0.61"`
+	// 参加できそうな人：所属するどれかの活動に関心を登録していて、その時間帯の在室確率が 0.5 以上の人
+	Members []BoardPerson `json:"members"`
+}
+
+// BoardHour は 1 時間ぶんの表示データ
+type BoardHour struct {
+	// 時（JST、0〜23）
+	Hour int `json:"hour" example:"15"`
+	// その時間帯に在室していそうな人（在室確率 0.5 以上、高い順）
+	People []BoardPerson `json:"people"`
+	// 個別の活動。成立スコアの高い順に上位 N 件（下限未満は出さない）
+	Activities []BoardActivity `json:"activities"`
+	// 遊び全体（グループ「遊び」）。下限未満なら null
+	Play *BoardGroup `json:"play" extensions:"x-nullable=true"`
+	// デジタルゲーム（グループ「Switch」）。下限未満なら null
+	Digital *BoardGroup `json:"digital" extensions:"x-nullable=true"`
+	// アナログゲーム（グループ「ボドゲ」）。下限未満なら null
+	Analog *BoardGroup `json:"analog" extensions:"x-nullable=true"`
 }
 
 // BoardPresentMember は現在在室している人を表す
@@ -68,44 +88,43 @@ type BoardPresence struct {
 	Members []BoardPresentMember `json:"members"`
 }
 
-// BoardData は共有モニター画面全体の表示データを表す
+// BoardData はダッシュボード（GET /api/board）の表示データ
 type BoardData struct {
 	// データ生成時点の現在時刻（JST、"HH:MM"形式）
 	CurrentTime string `json:"currentTime" example:"15:04"`
 	// 在室情報
 	Presence BoardPresence `json:"presence"`
-	// 現在時刻から最大4時間ぶんのタイムライン（各時間帯に在室予測メンバーと成立しそうな活動を含む）
+	// 現在時刻から最大 4 時間ぶん（11〜19 時）のタイムライン。活動はその時間帯に始まりそうなもの
 	Hours []BoardHour `json:"hours"`
 }
 
-// boardPersonAssign はユーザーの時間帯割当に必要な情報を保持する
-type boardPersonAssign struct {
-	user         model.User
-	visitMin     int // -1 = 予測なし
-	departureMin int // -1 = 予測なし
+// ScheduleData は PC・モバイルの画面（GET /api/schedule）の表示データ
+type ScheduleData struct {
+	// 曜日（0 = 月曜 … 4 = 金曜）
+	Weekday int `json:"weekday" example:"0"`
+	// 今日の曜日なら true。そのときは今日の状況（在室中・一時退室中・もう来ない）を反映する
+	Today bool `json:"today" example:"true"`
+	// データ生成時点の現在時刻（JST、"HH:MM"形式）
+	CurrentTime string `json:"currentTime" example:"15:04"`
+	// 0〜23 時のタイムライン。活動はその時間帯に行われていそうなもの
+	Hours []BoardHour `json:"hours"`
 }
 
-// GetBoardData は共有モニター用の表示データを集約して返す
+// GetBoardData はダッシュボード用の表示データを返す
 func GetBoardData() (BoardData, error) {
 	now := lib.NowJST()
-	weekday := now.Weekday()
-
-	assigns := collectBoardPeople(weekday)
-
-	var e model.Event
-	events, err := e.ReadAllWithUsers()
+	hours, err := buildTimeline(timeline{
+		hours:   boardHourRange(now.Hour()),
+		weekday: now.Weekday(),
+		live:    true,
+		now:     now,
+		ongoing: false,
+		topN:    config.Board.TopN,
+		floor:   config.Board.ScoreFloor,
+	})
 	if err != nil {
 		return BoardData{}, err
 	}
-
-	activityProbByEventID, err := activityProbabilitiesByEventID(weekday)
-	if err != nil {
-		return BoardData{}, err
-	}
-
-	hours := buildBoardHours(events, assigns, activityProbByEventID, now.Hour())
-	attachBoardScores(hours, events, now)
-
 	return BoardData{
 		CurrentTime: now.Format("15:04"),
 		Presence:    BoardPresence{Members: buildBoardPresence()},
@@ -146,21 +165,7 @@ func buildBoardPresence() []BoardPresentMember {
 	return members
 }
 
-// activityProbabilitiesByEventID は全活動のGMM時間帯確率を EventID をキーにしたマップにして返す
-func activityProbabilitiesByEventID(weekday time.Weekday) (map[uint]ActivityProbability, error) {
-	probs, err := GetAllActivityProbabilities(weekday)
-	if err != nil {
-		return nil, err
-	}
-
-	byEventID := make(map[uint]ActivityProbability, len(probs))
-	for _, p := range probs {
-		byEventID[p.EventID] = p
-	}
-	return byEventID, nil
-}
-
-// boardHourRange は表示する時刻の列を返す
+// boardHourRange はダッシュボードに出す時刻の列を返す。
 // 現在時刻を先頭に boardHourCount 時間ぶん並べる。boardHourStart より前は boardHourStart 始まりに、
 // boardHourEnd を超える列は出さない（夜間は列が減っていき、最終的に空になる）
 func boardHourRange(nowHour int) []int {
@@ -176,163 +181,10 @@ func boardHourRange(nowHour int) []int {
 	return hours
 }
 
-// buildBoardHours はタイムラインの各列に在室予想者と成立しそうな活動を割り当てる
-func buildBoardHours(events []model.Event, assigns []boardPersonAssign, activityProbByEventID map[uint]ActivityProbability, nowHour int) []BoardHour {
-	hourColumns := boardHourRange(nowHour)
-
-	hours := make([]BoardHour, 0, len(hourColumns))
-	for _, hour := range hourColumns {
-		people := []BoardPerson{}
-		for _, a := range assigns {
-			if isPresentAtHour(a, hour) {
-				people = append(people, newBoardPerson(a.user))
-			}
-		}
-		hours = append(hours, BoardHour{
-			Hour:       hour,
-			People:     people,
-			Activities: buildBoardActivitiesForHour(events, assigns, activityProbByEventID, hour),
-			Scores:     []BoardScore{},
-		})
-	}
-	return hours
-}
-
-// isPresentAtHour は予測時刻に基づき、指定の1時間にユーザーが在室していそうかを判定する
-// - visit/departure 両方あり: 滞在区間とその時間が重なれば表示
-// - visit のみ: visit 以降のすべての時間に表示
-// - departure のみ: departure までのすべての時間に表示
-// - 両方なし: 非表示
-func isPresentAtHour(a boardPersonAssign, hour int) bool {
-	startMin := hour * 60
-	endMin := (hour + 1) * 60
-
-	switch {
-	case a.visitMin >= 0 && a.departureMin >= 0:
-		return a.visitMin < endMin && a.departureMin > startMin
-	case a.visitMin >= 0:
-		return a.visitMin < endMin
-	case a.departureMin >= 0:
-		return a.departureMin > startMin
-	default:
-		return false
-	}
-}
-
-// buildBoardActivitiesForHour は「関心のあるメンバーがその時間帯に在室していそうで、
-// かつ最低人数以上そろいそうな活動」を、その時間のGMM活動確率がしきい値以上のものに絞って返す
-func buildBoardActivitiesForHour(events []model.Event, assigns []boardPersonAssign, activityProbByEventID map[uint]ActivityProbability, hour int) []BoardActivity {
-	// この時間帯に在室していそうな人（ArrivalMaybe 以上で足切り済み）
-	presentUsers := make(map[uint]model.User, len(assigns))
-	for _, a := range assigns {
-		if isPresentAtHour(a, hour) {
-			presentUsers[a.user.ID] = a.user
-		}
-	}
-
-	activities := []BoardActivity{}
-	for _, ev := range events {
-		prob, ok := activityProbByEventID[ev.ID]
-		if !ok || prob.Probabilities[hour] < config.Board.ActivityProbability {
-			continue
-		}
-
-		members := []BoardPerson{}
-		for _, eu := range ev.EventUsers {
-			user, ok := presentUsers[eu.UserID]
-			if !ok {
-				continue
-			}
-			members = append(members, newBoardPerson(user))
-		}
-
-		if len(members) < ev.MinNumber {
-			continue
-		}
-
-		activities = append(activities, BoardActivity{
-			ID:        ev.ID,
-			Name:      ev.Name,
-			ImageURL:  EventImageURL(ev.ImageKey),
-			MinNumber: ev.MinNumber,
-			Members:   members,
-		})
-	}
-	return activities
-}
-
 // newBoardPerson は表示用の人物データを作る
 func newBoardPerson(user model.User) BoardPerson {
 	return BoardPerson{
 		Name:      user.Name,
 		AvatarURL: user.IconURL,
 	}
-}
-
-// collectBoardPeople は全ユーザーの来訪確率・予測時刻を取得し、時間帯割当用の情報を作る
-func collectBoardPeople(weekday time.Weekday) []boardPersonAssign {
-	var u model.User
-	users, err := u.ReadAll()
-	if err != nil || len(users) == 0 {
-		return nil
-	}
-
-	probs := GetStayWatchProbability(users, weekday)
-
-	// 来訪確率が maybe 閾値以上のユーザーのみ対象
-	var candidates []model.User
-	userByStayWatchID := make(map[int64]model.User)
-	for _, user := range users {
-		userByStayWatchID[user.StayWatchID] = user
-	}
-	for _, p := range probs {
-		if p.Probability < config.Board.ArrivalMaybe {
-			continue
-		}
-		user, ok := userByStayWatchID[int64(p.UserID)]
-		if !ok {
-			continue
-		}
-		candidates = append(candidates, user)
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
-
-	visitTimes := fetchPredictionTime(candidates, weekday, "visit")
-	departureTimes := fetchPredictionTime(candidates, weekday, "departure")
-
-	visitByID := predictionMinutesByUserID(visitTimes)
-	departureByID := predictionMinutesByUserID(departureTimes)
-
-	var assigns []boardPersonAssign
-	for _, user := range candidates {
-		visitMin, hasVisit := visitByID[user.StayWatchID]
-		departureMin, hasDeparture := departureByID[user.StayWatchID]
-		if !hasVisit {
-			visitMin = -1
-		}
-		if !hasDeparture {
-			departureMin = -1
-		}
-		assigns = append(assigns, boardPersonAssign{
-			user:         user,
-			visitMin:     visitMin,
-			departureMin: departureMin,
-		})
-	}
-	return assigns
-}
-
-// predictionMinutesByUserID は予測結果をユーザーID→分のマップに変換する。パース不能は除外
-func predictionMinutesByUserID(results []Result) map[int64]int {
-	m := make(map[int64]int)
-	for _, r := range results {
-		min, err := lib.TimeToMinutes(r.PredictionTime)
-		if err != nil {
-			continue
-		}
-		m[r.UserID] = min
-	}
-	return m
 }

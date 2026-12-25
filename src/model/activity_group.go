@@ -1,6 +1,9 @@
 package model
 
-import "gorm.io/gorm"
+import (
+	"github.com/kajiLabTeam/stay-watch-slackbot/board"
+	"gorm.io/gorm"
+)
 
 // ActivityGroup は活動のグループ（「遊び」「ボドゲ」「Switch」など）を表す。
 // グループの 1 日は、所属する活動のセッションをすべて合わせたものとして数える。
@@ -19,12 +22,13 @@ type activityGroupSeed struct {
 	gameTypes []string
 }
 
-// activityGroupSeeds は統合計画で決めた初期データ。
+// activityGroupSeeds は統合計画で決めた初期データ。名前は board パッケージの定数で、
+// board・schedule の API はこの名前でグループの種類（遊び全体・デジタル・アナログ）を見分ける。
 // 遊び = GameType が設定されたすべての活動、ボドゲ = analog、Switch = digital
 var activityGroupSeeds = []activityGroupSeed{
-	{name: "遊び", sortOrder: 1, gameTypes: []string{"digital", "analog"}},
-	{name: "ボドゲ", sortOrder: 2, gameTypes: []string{"analog"}},
-	{name: "Switch", sortOrder: 3, gameTypes: []string{"digital"}},
+	{name: board.GroupPlay, sortOrder: 1, gameTypes: []string{"digital", "analog"}},
+	{name: board.GroupAnalog, sortOrder: 2, gameTypes: []string{"analog"}},
+	{name: board.GroupDigital, sortOrder: 3, gameTypes: []string{"digital"}},
 }
 
 // seedActivityGroups は初期データのグループがなければ作り、その時点の該当する活動を所属させる。

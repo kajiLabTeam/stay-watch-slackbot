@@ -38,9 +38,7 @@ stay-watch-slackbotのREST APIドキュメント。
       - [使用例](#使用例-4)
   - [Board API](#board-api)
     - [GET /api/board](#get-apiboard)
-      - [リクエスト](#リクエスト-5)
-      - [レスポンス (HTTP 200 OK)](#レスポンス-http-200-ok-3)
-      - [使用例](#使用例-5)
+    - [GET /api/schedule](#get-apischedule)
   - [Slack Command API](#slack-command-api)
     - [POST /slack/command/add_event_image](#post-slackcommandadd_event_image)
       - [リクエスト](#リクエスト-6)
@@ -392,14 +390,25 @@ curl -X POST http://localhost:8085/api/logs \
 
 ## Board API
 
+ダッシュボード（`GET /api/board`）と PC・モバイルの画面（`GET /api/schedule`）の表示データ。応答の `hours` の形は 2 つで同じで、違うのは活動のスコアの出し方と時間帯の範囲だけ。
+
+| API | 画面 | 活動のスコア | 時間帯 |
+| --- | --- | --- | --- |
+| `GET /api/board` | ダッシュボード | P(関心者の在室人数 ≥ 最低人数) × その時間帯に 1 回以上**始まる**確率 | 今日、現在時刻から最大 4 列（11〜19 時） |
+| `GET /api/schedule` | PC・モバイル | P(関心者の在室人数 ≥ 最低人数) × その時間帯に **20 分以上続けて行われる**確率 | 選んだ曜日（月〜金）の 0〜23 時 |
+
+- 時間帯は [H:00, H+1:00)。在室確率は backend の予測（`/prediction/day`）から求める。今日の分は今日の状況（在室中・一時退室中・まだ来ていない・もう来ない）で補正する。
+- `hours[].activities` は個別の活動（麻雀・カタンなど）。スコアの高い順に上位 N 件（`BOARD_TOP_N` / `SCHEDULE_TOP_N`、既定 3）。下限（`BOARD_SCORE_FLOOR` / `SCHEDULE_SCORE_FLOOR`、既定 0.05。仮の値で、検証で決める）未満は出さない。
+- `hours[].play`・`digital`・`analog` は、グループ「遊び」（遊び全体）・「Switch」（デジタル）・「ボドゲ」（アナログ）。グループ名で見分ける。下限未満なら `null`。
+- `members` は参加できそうな人：関心を登録していて（グループは所属するどれかの活動）、その時間帯の在室確率が 0.5 以上の人。在室確率の高い順。
+- `hours[].people` はその時間帯に在室していそうな人（在室確率 0.5 以上、高い順）。
+- backend から予測を取れないときは、`people`・`activities` を空、グループを `null` にして返す。
+- `imageUrl` は画像未登録、またはオブジェクトストレージ未設定の場合に `null` になる。
+
 ### GET /api/board
 
-共有モニター(moment-board)用の集約表示データを取得する。
-
-- `hours` は現在時刻を先頭に最大4時間ぶんの在室予想タイムライン。11時より前は11時始まりに丸められ、19時を超える列は出さないため、夜間は列が減っていき最終的に空配列になる。
-- `hours[].activities` はその時間帯ごとに成立しそうな活動一覧。「その時間帯に在室していそうなメンバー」が最低人数（`minNumber`）以上そろい、かつその時間帯のGMM活動確率が閾値（`BOARD_ACTIVITY_PROBABILITY_THRESHOLD`、デフォルト `0.3`）以上の活動のみを返す。
 - `presence.members` は現在の在室者。StayWatch の在室API（`STAYWATCH_PRESENCE_PATH`、デフォルト `/stayers`。`STAYWATCH_URL` からの相対パス）から取得し、`stay_watch_id` が一致するユーザーの `name` と `avatarUrl`（`icon_url`）を返す。DB未登録の在室者は StayWatch 上の名前と空の `avatarUrl` で返す。StayWatch の取得に失敗した場合は空配列になる。
-- `imageUrl` は画像未登録、またはオブジェクトストレージ未設定の場合に `null` になる。
+- `hours` は現在時刻を先頭に最大 4 時間ぶん。11 時より前は 11 時始まりに丸められ、19 時を超える列は出さないため、夜間は列が減っていき最終的に空配列になる。
 
 #### リクエスト
 
@@ -429,15 +438,25 @@ GET /api/board
           "name": "カタン(スタンダート)",
           "imageUrl": "https://storage.example.com/daycast/events/5.png",
           "minNumber": 3,
+          "score": 0.12,
           "members": [
             { "name": "hanada", "avatarUrl": "https://example.com/avatar.png" }
           ]
         }
-      ]
+      ],
+      "play": {
+        "id": 1,
+        "name": "遊び",
+        "minNumber": 2,
+        "score": 0.31,
+        "members": [
+          { "name": "enami", "avatarUrl": "https://example.com/avatar.png" }
+        ]
+      },
+      "digital": null,
+      "analog": null
     },
-    { "hour": 16, "people": [], "activities": [] },
-    { "hour": 17, "people": [], "activities": [] },
-    { "hour": 18, "people": [], "activities": [] }
+    { "hour": 16, "people": [], "activities": [], "play": null, "digital": null, "analog": null }
   ]
 }
 ```
@@ -446,6 +465,65 @@ GET /api/board
 
 ```bash
 curl http://localhost:8085/api/board
+```
+
+### GET /api/schedule
+
+#### リクエスト
+
+```sh
+GET /api/schedule?weekday=0
+```
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `weekday` | integer | いいえ | 0 = 月曜 … 4 = 金曜。省略時は、今日が平日なら今日、土日なら月曜 |
+
+#### レスポンス (HTTP 200 OK)
+
+```json
+{
+  "weekday": 0,
+  "today": true,
+  "currentTime": "15:04",
+  "hours": [
+    { "hour": 0, "people": [], "activities": [], "play": null, "digital": null, "analog": null },
+    {
+      "hour": 16,
+      "people": [
+        { "name": "enami", "avatarUrl": "https://example.com/avatar.png" }
+      ],
+      "activities": [
+        {
+          "id": 5,
+          "name": "カタン(スタンダート)",
+          "imageUrl": null,
+          "minNumber": 3,
+          "score": 0.23,
+          "members": []
+        }
+      ],
+      "play": null,
+      "digital": null,
+      "analog": null
+    }
+  ]
+}
+```
+
+- `hours` は 0〜23 時の 24 件（上の例は省略している）。
+- `today` は、選んだ曜日が今日の曜日なら `true`。そのときは今日の状況を反映し、過ぎた時間帯は空になる。
+
+#### エラー
+
+| HTTP | 条件 |
+| --- | --- |
+| 400 | `weekday` が 0〜4 の整数でない |
+
+#### 使用例
+
+```bash
+curl "http://localhost:8085/api/schedule?weekday=2"
 ```
 
 ---
