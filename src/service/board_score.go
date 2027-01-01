@@ -25,12 +25,13 @@ type dayPredictionResponse struct {
 // remainingVisitResponse は backend の GET /prediction/remaining/visit の応答
 type remainingVisitResponse struct {
 	Result []struct {
-		UserID       int64    `json:"userId"`
-		Arrived      bool     `json:"arrived"`
-		InRoom       bool     `json:"inRoom"`
-		LeftAt       *string  `json:"leftAt"`
-		GraceMinutes float64  `json:"graceMinutes"`
-		Probability  *float64 `json:"probability"`
+		UserID  int64   `json:"userId"`
+		Arrived bool    `json:"arrived"`
+		InRoom  bool    `json:"inRoom"`
+		LeftAt  *string `json:"leftAt"`
+		// ReturnProbability は今日来て今は退室しているとき、今日のうちに戻ってくる確率
+		ReturnProbability *float64 `json:"returnProbability"`
+		Probability       *float64 `json:"probability"`
 	} `json:"result"`
 }
 
@@ -62,7 +63,7 @@ func fetchPeopleToday(ids []int64, now time.Time) (map[int64]forecast.PersonToda
 	}
 	for _, r := range rem.Result {
 		p := out[r.UserID]
-		p.Arrived, p.InRoom, p.Grace, p.Remaining = r.Arrived, r.InRoom, r.GraceMinutes, r.Probability
+		p.Arrived, p.InRoom, p.Return, p.Remaining = r.Arrived, r.InRoom, r.ReturnProbability, r.Probability
 		if r.LeftAt != nil {
 			if m, err := lib.TimeToMinutes(*r.LeftAt); err == nil {
 				left := float64(m)
@@ -126,14 +127,6 @@ func scoreTargets(events []model.Event) []scoreTarget {
 	return out
 }
 
-// options は予測の設定。個別の活動とグループで事前分布を変える
-func (t scoreTarget) options() forecast.Options {
-	if t.kind == "group" {
-		return forecast.GroupOptions
-	}
-	return forecast.IndividualOptions
-}
-
 // stayWatchIDs は対象の関心者の StayWatch ID（重複なし）
 func stayWatchIDs(targets []scoreTarget) []int64 {
 	seen := map[int64]bool{}
@@ -165,7 +158,7 @@ type timeline struct {
 	// そうでなければ曜日の予測だけを使う
 	live bool
 	now  time.Time
-	// ongoing なら「20 分以上続けて行われる確率」、そうでなければ「始まる確率」でスコアを出す
+	// ongoing なら「20 分以上続けて行われる確率」、そうでなければ「始まる確率」をスコアにする
 	ongoing bool
 	topN    int
 	floor   float64
@@ -265,7 +258,7 @@ func buildTimeline(v timeline) ([]BoardHour, error) {
 				continue
 			}
 		}
-		day, err := activityDay(t.eventIDs, v.weekday, t.options())
+		day, err := activityDay(t.eventIDs, v.weekday, forecast.DefaultOptions)
 		if err != nil {
 			log.Printf("timeline: %s %d: %v", t.kind, t.id, err)
 			continue
@@ -275,11 +268,8 @@ func buildTimeline(v timeline) ([]BoardHour, error) {
 			q = day.Ongoing
 		}
 		for i, h := range v.hours {
-			ps := make([]float64, len(t.interested))
-			for j, usr := range t.interested {
-				ps[j] = presence(usr.StayWatchID, h)
-			}
-			s := score.Score(ps, t.minNumber, q[h])
+			// 成立スコアは活動の確率そのもの（stay-watch-predict v0.3.0）。関心者の在室では補正しない
+			s := q[h]
 			if s <= 0 || s < v.floor {
 				continue
 			}

@@ -13,9 +13,9 @@ import (
 
 // 通知（GET /notification）は、対象の曜日（既定は翌日）の各時間帯の成立スコアで、送る活動を選ぶ。
 //
-//   - 成立スコア = P(関心者の在室人数 ≥ 最低人数) × その時間帯に 20 分以上続けて行っている確率。
-//     board の hours[].scores と同じ計算。ただし在室確率は、今日の状況を使わず、
-//     backend の曜日の予測（/prediction/day）から求める（score.Tomorrow）
+//   - 成立スコア = その時間帯に 20 分以上続けて行っている確率（stay-watch-predict v0.3.0 の活動の確率そのもの）。
+//     関心者の在室による補正はしない（評価実験で確率が大きく悪くなったため）。
+//     一緒にできそうな人の在室確率は、今日の状況を使わず、backend の曜日の予測（/prediction/day）から求める（score.Tomorrow）
 //   - 対象は、個別の活動と、グループ（遊び・ボドゲ・Switch など）
 //   - ユーザごとに、関心のある活動・グループのうち、スコアが最大のものを 1 つ選ぶ。
 //     その最大がしきい値（NOTIFY_SCORE_THRESHOLD、既定 0.5）未満なら送らない
@@ -50,7 +50,7 @@ func NotifyByScore(weekday time.Weekday, dayLabel string) ([]Notification, error
 	users := map[uint]model.User{}
 	var cands []notify.Candidate
 	for _, t := range targets {
-		day, err := activityDay(t.eventIDs, weekday, t.options())
+		day, err := activityDay(t.eventIDs, weekday, forecast.DefaultOptions)
 		if err != nil {
 			log.Printf("notification: %s %d: %v", t.kind, t.id, err)
 			continue
@@ -80,14 +80,12 @@ func hourlyScores(t scoreTarget, day forecast.ActivityDay, members map[int64]sco
 		presence[i] = make([]float64, forecast.Hours)
 	}
 	for h := range forecast.Hours {
-		ps := make([]float64, len(t.interested))
 		for i, u := range t.interested {
 			if m, ok := members[u.StayWatchID]; ok {
-				ps[i] = score.Presence(m, h, 0)
+				presence[i][h] = score.Presence(m, h, 0)
 			}
-			presence[i][h] = ps[i]
 		}
-		scores[h] = score.Score(ps, t.minNumber, day.Ongoing[h])
+		scores[h] = day.Ongoing[h]
 	}
 	return scores, presence
 }

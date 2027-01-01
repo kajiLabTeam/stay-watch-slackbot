@@ -31,13 +31,15 @@ func wednesdays() ([]session.Log, time.Time) {
 func TestActivityRegular(t *testing.T) {
 	ls, today := wednesdays()
 	a := Activity([][]session.Log{ls}, nil, today, time.Wednesday, DefaultOptions)
-	if a.Occurrence < 0.85 || a.Occurrence >= 1 {
+	// 12 週すべて。重み（半減期 15 週）の合計 W ≈ 9.5 で、r = (W + 0.5) / (W + 2.5) ≈ 0.83
+	if a.Occurrence < 0.8 || a.Occurrence >= 1 {
 		t.Fatalf("occurrence = %v", a.Occurrence)
 	}
-	if a.Ongoing[15] < 0.7 || a.Ongoing[16] < 0.3 || a.Ongoing[18] > 0.01 || a.Ongoing[9] > 0.01 {
+	if a.Ongoing[15] < 0.6 || a.Ongoing[16] < 0.3 || a.Ongoing[18] > 0.01 || a.Ongoing[9] > 0.01 {
 		t.Errorf("ongoing 9/15/16/18 = %v %v %v %v", a.Ongoing[9], a.Ongoing[15], a.Ongoing[16], a.Ongoing[18])
 	}
-	if a.Start[15] < 0.4 || a.Start[16] > 0.1 {
+	// 開始はすべて 15 時台。なめらかにする（σ の下限 45 分）ので 16 時台にも少し広がるが、15 時台より小さい
+	if a.Start[15] < 0.35 || a.Start[16] >= a.Start[15] {
 		t.Errorf("start 15/16 = %v %v", a.Start[15], a.Start[16])
 	}
 	if a.End[16] < 0.4 || a.End[14] > 0.05 {
@@ -52,7 +54,7 @@ func TestActivityRegular(t *testing.T) {
 	}
 }
 
-// Several sessions on one day still count once: values stay ≤ r ≤ 1.
+// Several sessions on one day: the smoothed hourly values stay probabilities (0 to 1).
 func TestManySessionsPerDayStayProbabilities(t *testing.T) {
 	first := days.Date(2026, 9, 2)
 	var ls []session.Log
@@ -64,9 +66,12 @@ func TestManySessionsPerDayStayProbabilities(t *testing.T) {
 	}
 	a := Activity([][]session.Log{ls}, nil, first.AddDate(0, 0, 56), time.Wednesday, DefaultOptions)
 	for h, v := range a.Ongoing {
-		if v > a.Occurrence+1e-9 {
-			t.Fatalf("ongoing[%d] = %v > r = %v", h, v, a.Occurrence)
+		if v < 0 || v > 1 {
+			t.Fatalf("ongoing[%d] = %v", h, v)
 		}
+	}
+	if a.Ongoing[14] < a.Ongoing[10] {
+		t.Errorf("ongoing at 14 (%v) should exceed 10 (%v)", a.Ongoing[14], a.Ongoing[10])
 	}
 }
 
@@ -92,7 +97,7 @@ func TestGroupMergesMembers(t *testing.T) {
 	var other []session.Log
 	for _, l := range ls {
 		if l.Status == session.Start && l.Time.Hour() == 15 {
-			other = append(other, session.Log{Time: l.Time.Add(30 * time.Minute), Status: session.Start}, session.Log{Time: l.Time.Add(2 * time.Hour), Status: session.End})
+			other = append(other, session.Log{Time: l.Time.Add(30 * time.Minute), Status: session.Start}, session.Log{Time: l.Time.Add(3 * time.Hour), Status: session.End})
 		}
 	}
 	single := Activity([][]session.Log{ls}, nil, today, time.Wednesday, DefaultOptions)
@@ -100,8 +105,9 @@ func TestGroupMergesMembers(t *testing.T) {
 	if math.Abs(group.Occurrence-single.Occurrence) > 1e-12 {
 		t.Errorf("same days, same occurrence: %v vs %v", group.Occurrence, single.Occurrence)
 	}
-	if group.Ongoing[16] <= single.Ongoing[16] {
-		t.Errorf("the group runs longer: %v <= %v", group.Ongoing[16], single.Ongoing[16])
+	// 単独は 15:00〜16:30、グループはもう一方と合わせて 15:00〜18:00
+	if group.Ongoing[17] <= single.Ongoing[17] {
+		t.Errorf("the group runs longer: %v <= %v", group.Ongoing[17], single.Ongoing[17])
 	}
 }
 

@@ -51,6 +51,22 @@ func getEnvDuration(key string, defaultValue time.Duration) time.Duration {
 	return d
 }
 
+func getEnvFloatSlice(key string, defaultValue []float64) []float64 {
+	parts := getEnvStringSlice(key, nil)
+	if len(parts) == 0 {
+		return defaultValue
+	}
+	out := make([]float64, 0, len(parts))
+	for _, p := range parts {
+		f, err := strconv.ParseFloat(p, 64)
+		if err != nil {
+			return defaultValue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
 func getEnvStringSlice(key string, defaultValue []string) []string {
 	value := os.Getenv(key)
 	if value == "" {
@@ -85,12 +101,26 @@ type ServerConfig struct {
 	TrustedProxies []string
 }
 
-// BoardThresholds は board API（ダッシュボード）の設定
+// BoardThresholds は board API（ダッシュボード）の設定。
+// 値は論文用の検証（評価期間 2026-10-01〜12-25）で決めた
 type BoardThresholds struct {
-	// TopN は時間帯ごとに出す個別の活動の数（既定 3）
+	// TopN は時間帯ごとに出すおすすめの活動の数（既定 3）
 	TopN int
-	// ScoreFloor は出す成立スコアの下限。仮の値（既定 0.05）で、検証で決める
-	ScoreFloor float64
+	// IconFloor はおすすめの活動に出す、個別の活動の実施中の確率の下限（既定 0.10。1 時間あたり約 1 件、
+	// 出したものが実際に行われた割合 0.19）
+	IconFloor float64
+	// PlayLevels は帯の段の区切り（遊びの実施中の確率、昇順。既定 0.10,0.20,0.30。
+	// 段ごとに実際に遊びが行われた割合は約 0.10・0.22・0.34・0.48）
+	PlayLevels []float64
+	// NoticeThreshold は通知を出す、遊びの実施中の確率の下限（既定 0.30。帯の最も濃い段と同じ。
+	// 週 1.5 回、出した時間帯に遊びが始まった割合 0.36）
+	NoticeThreshold float64
+	// NoticeWindow は時間帯の初め（H:00）から、通知を判定する長さ（既定 10 分）
+	NoticeWindow time.Duration
+	// NoticeShow は通知を出してから、応答に notice を入れておく長さ（既定 10 分。画面は ID で 1 回だけ出す）
+	NoticeShow time.Duration
+	// NotifyToken は通知のあり・なしを切り替える API（PUT /api/board/notify）のトークン。空なら切り替えられない
+	NotifyToken string
 	// Absent はまだ来ていない人を「もう来ない」とみなす、これから来る確率の上限 θ_不在（board・schedule 共通）。
 	// 既定 0.2：評価実験（2026-10〜12）で、判定後に実際に来た割合（誤判定率）が 4.5% と 5% 以下に収まる最大の候補
 	// （候補 0.05・0.1・0.2）。来なかった場面の 86% を判定できる
@@ -175,9 +205,14 @@ func init() {
 	}
 
 	Board = BoardThresholds{
-		TopN:       getEnvInt("BOARD_TOP_N", 3),
-		ScoreFloor: getEnvFloat("BOARD_SCORE_FLOOR", 0.05),
-		Absent:     getEnvFloat("BOARD_ABSENT_THRESHOLD", 0.2),
+		TopN:            getEnvInt("BOARD_TOP_N", 3),
+		IconFloor:       getEnvFloat("BOARD_ICON_FLOOR", 0.10),
+		PlayLevels:      getEnvFloatSlice("BOARD_PLAY_LEVELS", []float64{0.10, 0.20, 0.30}),
+		NoticeThreshold: getEnvFloat("BOARD_NOTICE_THRESHOLD", 0.30),
+		NoticeWindow:    getEnvDuration("BOARD_NOTICE_WINDOW", 10*time.Minute),
+		NoticeShow:      getEnvDuration("BOARD_NOTICE_SHOW", 10*time.Minute),
+		NotifyToken:     getEnv("BOARD_NOTIFY_TOKEN", ""),
+		Absent:          getEnvFloat("BOARD_ABSENT_THRESHOLD", 0.2),
 	}
 
 	Schedule = ScheduleConfig{

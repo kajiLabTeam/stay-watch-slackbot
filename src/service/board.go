@@ -1,14 +1,10 @@
 package service
 
 import (
-	"log"
-
-	"github.com/kajiLabTeam/stay-watch-slackbot/config"
-	"github.com/kajiLabTeam/stay-watch-slackbot/lib"
 	"github.com/kajiLabTeam/stay-watch-slackbot/model"
 )
 
-// board（ダッシュボード）と schedule（PC・モバイル）の応答。moment-board の src/types.ts を契約とする
+// schedule（PC・モバイル）の応答と、board と共通の部品。board の応答は board_live.go
 
 const (
 	// boardHourStart はダッシュボードのタイムラインの最も早い時刻（この時刻より前は 11 時始まりに丸める）
@@ -37,8 +33,7 @@ type BoardActivity struct {
 	ImageURL *string `json:"imageUrl" example:"https://example.com/daycast/events/5.png" extensions:"x-nullable=true"`
 	// 活動の成立に必要な最低人数
 	MinNumber int `json:"minNumber" example:"3"`
-	// 成立スコア（0〜1）。board は P(関心者の在室人数 ≥ 最低人数) × その時間帯に始まる確率、
-	// schedule は P(関心者の在室人数 ≥ 最低人数) × その時間帯に 20 分以上続けて行われる確率
+	// 成立スコア（0〜1）。その時間帯に 20 分以上続けて行われる確率（stay-watch-predict v0.3.0）
 	Score float64 `json:"score" example:"0.42"`
 	// 参加できそうな人：関心を登録していて、その時間帯の在室確率が 0.5 以上の人（在室確率の高い順）
 	Members []BoardPerson `json:"members"`
@@ -74,30 +69,6 @@ type BoardHour struct {
 	Analog *BoardGroup `json:"analog" extensions:"x-nullable=true"`
 }
 
-// BoardPresentMember は現在在室している人を表す
-type BoardPresentMember struct {
-	// ユーザー名
-	Name string `json:"name" example:"山田太郎"`
-	// アイコン画像URL
-	AvatarURL string `json:"avatarUrl" example:"https://example.com/avatar.png"`
-}
-
-// BoardPresence は在室情報を表す（StayWatchの在室者に、DBのアイコンURLを補って返す）
-type BoardPresence struct {
-	// 現在在室中のメンバーの配列（取得失敗時は空配列）
-	Members []BoardPresentMember `json:"members"`
-}
-
-// BoardData はダッシュボード（GET /api/board）の表示データ
-type BoardData struct {
-	// データ生成時点の現在時刻（JST、"HH:MM"形式）
-	CurrentTime string `json:"currentTime" example:"15:04"`
-	// 在室情報
-	Presence BoardPresence `json:"presence"`
-	// 現在時刻から最大 4 時間ぶん（11〜19 時）のタイムライン。活動はその時間帯に始まりそうなもの
-	Hours []BoardHour `json:"hours"`
-}
-
 // ScheduleData は PC・モバイルの画面（GET /api/schedule）の表示データ
 type ScheduleData struct {
 	// 曜日（0 = 月曜 … 4 = 金曜）
@@ -108,61 +79,6 @@ type ScheduleData struct {
 	CurrentTime string `json:"currentTime" example:"15:04"`
 	// 0〜23 時のタイムライン。活動はその時間帯に行われていそうなもの
 	Hours []BoardHour `json:"hours"`
-}
-
-// GetBoardData はダッシュボード用の表示データを返す
-func GetBoardData() (BoardData, error) {
-	now := lib.NowJST()
-	hours, err := buildTimeline(timeline{
-		hours:   boardHourRange(now.Hour()),
-		weekday: now.Weekday(),
-		live:    true,
-		now:     now,
-		ongoing: false,
-		topN:    config.Board.TopN,
-		floor:   config.Board.ScoreFloor,
-	})
-	if err != nil {
-		return BoardData{}, err
-	}
-	return BoardData{
-		CurrentTime: now.Format("15:04"),
-		Presence:    BoardPresence{Members: buildBoardPresence()},
-		Hours:       hours,
-	}, nil
-}
-
-// buildBoardPresence は StayWatch の現在の在室者を取得し、DBのアイコンURLを補って返す。
-// 取得に失敗しても board 全体は返せるよう、失敗時は空配列にする
-func buildBoardPresence() []BoardPresentMember {
-	members := []BoardPresentMember{}
-
-	stayers, err := GetStayWatchPresence()
-	if err != nil {
-		log.Printf("failed to fetch presence from StayWatch: %v", err)
-		return members
-	}
-
-	var u model.User
-	users, err := u.ReadAll()
-	if err != nil {
-		log.Printf("failed to read users for presence: %v", err)
-		users = nil
-	}
-	userByStayWatchID := make(map[int64]model.User, len(users))
-	for _, user := range users {
-		userByStayWatchID[user.StayWatchID] = user
-	}
-
-	for _, s := range stayers {
-		member := BoardPresentMember{Name: s.Name}
-		if user, ok := userByStayWatchID[s.ID]; ok {
-			member.Name = user.Name
-			member.AvatarURL = user.IconURL
-		}
-		members = append(members, member)
-	}
-	return members
 }
 
 // boardHourRange はダッシュボードに出す時刻の列を返す。
