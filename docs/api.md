@@ -38,6 +38,9 @@ stay-watch-slackbotのREST APIドキュメント。
       - [使用例](#使用例-4)
   - [Board API](#board-api)
     - [GET /api/board](#get-apiboard)
+    - [GET /api/board/notify](#get-apiboardnotify)
+    - [PUT /api/board/notify](#put-apiboardnotify)
+    - [GET /api/board/notify/log](#get-apiboardnotifylog)
     - [GET /api/schedule](#get-apischedule)
   - [Slack Command API](#slack-command-api)
     - [POST /slack/command/add_event_image](#post-slackcommandadd_event_image)
@@ -390,84 +393,103 @@ curl -X POST http://localhost:8085/api/logs \
 
 ## Board API
 
-ダッシュボード（`GET /api/board`）と PC・モバイルの画面（`GET /api/schedule`）の表示データ。応答の `hours` の形は 2 つで同じで、違うのは活動のスコアの出し方と時間帯の範囲だけ。
-
-| API | 画面 | 活動のスコア | 時間帯 |
-| --- | --- | --- | --- |
-| `GET /api/board` | ダッシュボード | P(関心者の在室人数 ≥ 最低人数) × その時間帯に 1 回以上**始まる**確率 | 今日、現在時刻から最大 4 列（11〜19 時） |
-| `GET /api/schedule` | PC・モバイル | P(関心者の在室人数 ≥ 最低人数) × その時間帯に **20 分以上続けて行われる**確率 | 選んだ曜日（月〜金）の 0〜23 時 |
-
-- 時間帯は [H:00, H+1:00)。在室確率は backend の予測（`/prediction/day`）から求める。今日の分は今日の状況（在室中・一時退室中・まだ来ていない・もう来ない）で補正する。「もう来ない」は、まだ来ていない人のこれから来る確率が `BOARD_ABSENT_THRESHOLD`（既定 0.2）未満のとき。
-- `hours[].activities` は個別の活動（麻雀・カタンなど）。スコアの高い順に上位 N 件（`BOARD_TOP_N` / `SCHEDULE_TOP_N`、既定 3）。下限（`BOARD_SCORE_FLOOR` / `SCHEDULE_SCORE_FLOOR`、既定 0.05。仮の値で、検証で決める）未満は出さない。
-- `hours[].play`・`digital`・`analog` は、グループ「遊び」（遊び全体）・「Switch」（デジタル）・「ボドゲ」（アナログ）。グループ名で見分ける。下限未満なら `null`。
-- `members` は参加できそうな人：関心を登録していて（グループは所属するどれかの活動）、その時間帯の在室確率が 0.5 以上の人。在室確率の高い順。
-- `hours[].people` はその時間帯に在室していそうな人（在室確率 0.5 以上、高い順）。
-- backend から予測を取れないときは、`people`・`activities` を空、グループを `null` にして返す。
-- `imageUrl` は画像未登録、またはオブジェクトストレージ未設定の場合に `null` になる。
+ダッシュボード（`GET /api/board`、共有モニターの moment-board）と PC・モバイルの画面（`GET /api/schedule`）の表示データ、ダッシュボードの通知のあり・なし（`/api/board/notify`）。予測は stay-watch-predict v0.3.0 で、活動の確率はその時間帯に 20 分以上続けて行われる確率（実施中）。関心者の在室による補正はしない。
 
 ### GET /api/board
 
-- `presence.members` は現在の在室者。StayWatch の在室API（`STAYWATCH_PRESENCE_PATH`、デフォルト `/stayers`。`STAYWATCH_URL` からの相対パス）から取得し、`stay_watch_id` が一致するユーザーの `name` と `avatarUrl`（`icon_url`）を返す。DB未登録の在室者は StayWatch 上の名前と空の `avatarUrl` で返す。StayWatch の取得に失敗した場合は空配列になる。
-- `hours` は現在時刻を先頭に最大 4 時間ぶん。11 時より前は 11 時始まりに丸められ、19 時を超える列は出さないため、夜間は列が減っていき最終的に空配列になる。
+今日の、現在時刻から最大 4 時間ぶん（11〜19 時）の列。11 時より前は 11 時始まり、19 時を超える列は出さない（夜間は空配列）。
 
-#### リクエスト
+| 項目 | 中身 | 設定（環境変数、既定） |
+| --- | --- | --- |
+| `hours[].playLevel` | 帯の段（0〜3）。遊び全体（グループ「遊び」）の実施中の確率を区切る | `BOARD_PLAY_LEVELS`（`0.10,0.20,0.30`） |
+| `hours[].recommended` | おすすめの活動：個別の活動の実施中の確率の高い順に上位 N 件、下限未満は出さない | `BOARD_TOP_N`（3）、`BOARD_ICON_FLOOR`（0.10） |
+| `hours[].members` | 遊びに参加できそうな人：遊びのどれかの活動に関心を登録していて、その時間帯の在室確率が 0.5 以上の人（高い順）。在室確率は今日の状況（在室中・一時退室中・まだ来ていない・もう来ない）で補正する | `BOARD_ABSENT_THRESHOLD`（0.2） |
+| `hours[].ongoing` | 今の列（`isNow`）だけ。今行われている活動（今日の活動ログの実績）と、始まった時刻、参加者（途中で加わった人も）。終了の記録がない活動はその日の終わりまで、中断（pose）中も続いているとする | — |
+| `notice` | 通知。出していないときは `null`。画面は `id` が変わったら通知（動画）を出す | 下の「通知」 |
 
-```sh
-GET /api/board
-```
+値は論文用の検証（評価期間 2026-10-01〜12-25）で決めた。backend から予測を取れないときは `members` を空にして返す。
+
+#### 通知
+
+slackbot が毎分判定し、1 日（JST）1 回まで、次をすべて満たす時間帯の初め（H:00 から `BOARD_NOTICE_WINDOW`、既定 10 分のうち）に出す。
+
+- 11〜19 時
+- その時間帯の遊びの実施中の確率が `BOARD_NOTICE_THRESHOLD`（既定 0.30。帯の最も濃い段と同じ）以上
+- 前の時間帯に遊びが（20 分以上続けて）行われておらず、今も行われていない（実績）
+
+判定は DB（`board_notices`）に 1 日 1 件記録する。通知が「なし」のときも、出すはずだったことを `fired = false` で残す。「あり」で出した通知は、`BOARD_NOTICE_SHOW`（既定 10 分）の間、応答の `notice` に入る。
 
 #### レスポンス (HTTP 200 OK)
 
 ```json
 {
-  "currentTime": "15:04",
-  "presence": {
-    "members": [
-      { "name": "hanada", "avatarUrl": "https://example.com/avatar.png" }
-    ]
-  },
+  "currentTime": "15:20",
   "hours": [
     {
       "hour": 15,
-      "people": [
-        { "name": "enami", "avatarUrl": "https://example.com/avatar.png" }
-      ],
-      "activities": [
+      "isNow": true,
+      "playLevel": 3,
+      "recommended": [],
+      "members": [{ "name": "enami", "avatarUrl": "https://example.com/a.png" }],
+      "ongoing": [
         {
-          "id": 5,
-          "name": "カタン(スタンダート)",
-          "imageUrl": "https://storage.example.com/daycast/events/5.png",
-          "minNumber": 3,
-          "score": 0.12,
-          "members": [
-            { "name": "hanada", "avatarUrl": "https://example.com/avatar.png" }
-          ]
+          "id": 1,
+          "name": "スマブラ",
+          "imageUrl": null,
+          "startedAt": "14:10",
+          "members": [{ "name": "hanada", "avatarUrl": "https://example.com/b.png" }]
         }
-      ],
-      "play": {
-        "id": 1,
-        "name": "遊び",
-        "minNumber": 2,
-        "score": 0.31,
-        "members": [
-          { "name": "enami", "avatarUrl": "https://example.com/avatar.png" }
-        ]
-      },
-      "digital": null,
-      "analog": null
+      ]
     },
-    { "hour": 16, "people": [], "activities": [], "play": null, "digital": null, "analog": null }
-  ]
+    {
+      "hour": 16,
+      "isNow": false,
+      "playLevel": 2,
+      "recommended": [{ "id": 1, "name": "スマブラ", "imageUrl": null }],
+      "members": [],
+      "ongoing": []
+    }
+  ],
+  "notice": { "id": "2027-01-05T15", "hour": 15, "activities": [], "members": [] }
 }
 ```
 
-#### 使用例
+### GET /api/board/notify
 
-```bash
-curl http://localhost:8085/api/board
+通知のあり・なし。一度も切り替えていなければ「なし」（`enabled: false`、`since: null`）。
+
+```json
+{ "enabled": true, "since": "2027-01-05T10:00:00+09:00" }
+```
+
+### PUT /api/board/notify
+
+通知のあり・なしを切り替え、履歴に残す。`Authorization: Bearer <BOARD_NOTIFY_TOKEN>` が必要。`BOARD_NOTIFY_TOKEN` が空なら 503 で切り替えられない。
+
+```sh
+curl -X PUT http://localhost:8085/api/board/notify \
+  -H "Authorization: Bearer $BOARD_NOTIFY_TOKEN" -H "Content-Type: application/json" \
+  -d '{"enabled": true}'
+```
+
+### GET /api/board/notify/log
+
+分析用。あり・なしの切り替え（古い順）と、毎日の通知の判定（日付順。`fired = false` は「なし」の期間で出すはずだったもの）。
+
+```json
+{
+  "switches": [{ "id": 1, "createdAt": "2027-01-05T10:00:00+09:00", "enabled": true }],
+  "notices": [{ "id": 1, "createdAt": "2027-01-05T16:00:12+09:00", "date": "2027-01-05", "hour": 16, "fired": true, "playProbability": 0.34 }]
+}
 ```
 
 ### GET /api/schedule
+
+選んだ曜日（月〜金）の 0〜23 時。今日の曜日なら、在室確率を今日の状況で補正する。
+
+- `hours[].activities` は個別の活動。スコア（その時間帯の実施中の確率）の高い順に上位 N 件（`SCHEDULE_TOP_N`、既定 3）。下限（`SCHEDULE_SCORE_FLOOR`、既定 0.05）未満は出さない。
+- `hours[].play`・`digital`・`analog` は、グループ「遊び」・「Switch」・「ボドゲ」。下限未満なら `null`。
+- `members` は参加できそうな人（関心を登録していて、その時間帯の在室確率が 0.5 以上）。`hours[].people` はその時間帯に在室していそうな人（在室確率 0.5 以上）。
 
 #### リクエスト
 

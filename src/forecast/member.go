@@ -3,6 +3,7 @@ package forecast
 import (
 	"math"
 
+	"github.com/kajiLabTeam/stay-watch-predict/rate"
 	"github.com/kajiLabTeam/stay-watch-predict/score"
 )
 
@@ -11,10 +12,11 @@ type PersonToday struct {
 	// Rate・VisitCDF・DepartureCDF は今日の曜日の予測。CDF は 10 分刻み 144 点（nil はデータなし）
 	Rate                   float64
 	VisitCDF, DepartureCDF []float64
-	// Arrived・InRoom・LeftAt・Grace は今日の状況。LeftAt は今日来て今は退室しているときの退室時刻（分）
+	// Arrived・InRoom・LeftAt は今日の状況。LeftAt は今日来て今は退室しているときの退室時刻（分）
 	Arrived, InRoom bool
 	LeftAt          *float64
-	Grace           float64
+	// Return は今日来て今は退室しているとき、今日のうちに戻ってくる確率（backend の returnProbability）
+	Return *float64
 	// Remaining はまだ来ていないとき、これから来る確率
 	Remaining *float64
 }
@@ -22,15 +24,16 @@ type PersonToday struct {
 // Member は今日の状況から、成立スコアに使うメンバーの状態を決める。
 // まだ来ていない人は、これから来る確率が absentThreshold 未満なら「もう来ない」とする
 func Member(p PersonToday, now, absentThreshold float64) score.Member {
-	m := score.Member{R: p.Rate, Visit: Interp(p.VisitCDF), Depart: Interp(p.DepartureCDF), Grace: p.Grace}
+	m := score.Member{R: p.Rate, Visit: Interp(p.VisitCDF), Depart: Interp(p.DepartureCDF)}
 	switch {
 	case p.InRoom:
 		m.State = score.InRoom
 	case p.Arrived:
 		m.State = score.SteppedOut
-		m.LeftAt = now
-		if p.LeftAt != nil {
-			m.LeftAt = *p.LeftAt
+		// 戻る確率が取れないとき（古い backend）は、事前分布の平均（0.2）とする
+		m.Return = rate.Rate(nil, rate.DefaultPrior)
+		if p.Return != nil {
+			m.Return = *p.Return
 		}
 	case p.Remaining != nil && *p.Remaining < absentThreshold:
 		m.State = score.NotComing
@@ -42,7 +45,7 @@ func Member(p PersonToday, now, absentThreshold float64) score.Member {
 
 // MemberTomorrow は、今日の状況を使わない（翌日以降の）メンバーの状態。通知に使う
 func MemberTomorrow(p PersonToday) score.Member {
-	return score.Member{State: score.Tomorrow, R: p.Rate, Visit: Interp(p.VisitCDF), Depart: Interp(p.DepartureCDF), Grace: p.Grace}
+	return score.Member{State: score.Tomorrow, R: p.Rate, Visit: Interp(p.VisitCDF), Depart: Interp(p.DepartureCDF)}
 }
 
 // Interp は 10 分刻みの点列を、線形補間した CDF にする。nil なら nil

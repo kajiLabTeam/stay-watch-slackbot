@@ -106,3 +106,16 @@ func ReadLogsByEventIDAndDayOfWeekWithWeeks(eventID uint, dayOfWeek time.Weekday
 
 	return logs, nil
 }
+
+// ReadLogsBetween は時刻 [from, to) の活動ログを、ステータスと参加者つきで時刻順に返す
+func ReadLogsBetween(from, to time.Time) ([]Log, error) {
+	var logs []Log
+	if err := db.Where("event_time >= ? AND event_time < ?", from, to).
+		Preload("Status").
+		Preload("ParticipateUsers").
+		Order("event_time").
+		Find(&logs).Error; err != nil {
+		return logs, err
+	}
+	return logs, nil
+}

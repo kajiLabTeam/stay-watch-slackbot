@@ -96,7 +96,6 @@ func sessionLogs(logs []model.Log) []session.Log {
 }
 
 // activityDay は活動（グループなら所属する活動）の、曜日 weekday の確率を計算する。
-// opt は、個別の活動なら forecast.IndividualOptions、グループなら forecast.GroupOptions
 func activityDay(eventIDs []uint, weekday time.Weekday, opt forecast.Options) (forecast.ActivityDay, error) {
 	today := lib.NowJST()
 	var logs [][]session.Log
@@ -119,7 +118,7 @@ func GetAllActivityProbabilitiesWithDaily(weekday time.Weekday) ([]ActivityProba
 		return nil, err
 	}
 	for i := range results {
-		day, err := activityDay([]uint{results[i].EventID}, weekday, forecast.IndividualOptions)
+		day, err := activityDay([]uint{results[i].EventID}, weekday, forecast.DefaultOptions)
 		if err != nil {
 			return nil, err
 		}
@@ -153,7 +152,7 @@ func GetActivityGroupProbability(id uint, weekday time.Weekday) (ActivityGroupPr
 	for i, e := range g.Events {
 		ids[i] = e.ID
 	}
-	day, err := activityDay(ids, weekday, forecast.GroupOptions)
+	day, err := activityDay(ids, weekday, forecast.DefaultOptions)
 	if err != nil {
 		return ActivityGroupProbability{}, err
 	}

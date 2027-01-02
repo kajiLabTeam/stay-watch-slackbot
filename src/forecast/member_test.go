@@ -40,7 +40,11 @@ func TestMemberState(t *testing.T) {
 			t.Errorf("%+v: got %v, want %v", c.p, got, c.want)
 		}
 	}
-	if m := Member(PersonToday{Arrived: true, LeftAt: &left}, 800, 0.1); m.LeftAt != 780 {
-		t.Errorf("left at %v", m.LeftAt)
+	back := 0.7
+	if m := Member(PersonToday{Arrived: true, LeftAt: &left, Return: &back}, 800, 0.1); m.Return != 0.7 {
+		t.Errorf("return = %v, want the backend's 0.7", m.Return)
+	}
+	if m := Member(PersonToday{Arrived: true, LeftAt: &left}, 800, 0.1); m.Return != 0.2 {
+		t.Errorf("return without the backend's value = %v, want the prior mean 0.2", m.Return)
 	}
 }
