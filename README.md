@@ -43,6 +43,15 @@ Stay Watch Slackbotは、StayWatch（来訪予測システム）のAPIを利用�
 - ボットにメンションすると、ユーザー選択UIが表示
 - 特定ユーザーの来訪確率をリアルタイムで確認可能
 
+### 7. ダッシュボード（共有モニター）と通知
+
+- 共有モニターのダッシュボード（[moment-board](https://github.com/shikasan2127/moment-board)）に表示データを返す（`GET /api/board`。毎分取られる）
+  - 今の時刻から最大 4 時間ぶん（11〜19 時）の列ごとに、遊び全体の見込み（帯の段 0〜3）、おすすめの活動（最大 3 件）、遊びに参加できそうな人
+  - 今の列に、今行われている活動と参加者（今日の活動ログの実績）
+- 遊べそうな時間帯の初めに、ダッシュボードに通知（動画と音声）を出す。毎分判定し、1 日 1 回まで
+  - 通知のあり・なしは `PUT /api/board/notify`（トークンが必要）で切り替える。「なし」の期間も、出すはずだった日時を記録する（効果の分析用）
+- 予測は [stay-watch-predict](https://github.com/kajiLabTeam/stay-watch-predict) v0.3.0。詳細は [`docs/api.md`](docs/api.md) の Board API
+
 ## 技術スタック
 
 - **言語**: Go 1.27
@@ -88,7 +97,19 @@ MYSQL_USER=your_user
 MYSQL_PASS=your_password
 MYSQL_DB=app
 MYSQL_PORT=3307
+
+# ダッシュボード（GET /api/board）と通知。値は論文用の検証で決めた既定値
+BOARD_TOP_N=3                      # おすすめの活動の数
+BOARD_ICON_FLOOR=0.10              # おすすめの活動に出す、実施中の確率の下限
+BOARD_PLAY_LEVELS=0.10,0.20,0.30   # 帯の段の区切り（遊び全体の実施中の確率）
+BOARD_NOTICE_THRESHOLD=0.30        # 通知を出す、遊び全体の実施中の確率の下限
+BOARD_NOTICE_WINDOW=10m            # 時間帯の初めから、通知を判定する長さ
+BOARD_NOTICE_SHOW=10m              # 通知を出してから、応答に入れておく長さ
+BOARD_NOTIFY_TOKEN=                # 通知のあり・なしの切り替えに使うトークン（空なら切り替えられない）
+BOARD_ABSENT_THRESHOLD=0.2         # 「もう来ない」とみなす、まだ来る確率の下限
 ```
+
+`BOARD_NOTIFY_TOKEN` は `.env` にだけ書き、リポジトリやドキュメントには書かないでください。
 
 ### 3. Slack設定ファイルの作成
 
@@ -230,10 +251,10 @@ Slackコマンドで自身を登録
 
 送る内容は、翌日（`?weekday=0`〜`6` で曜日を指定できる。0 = 月曜）の各時間帯の成立スコアで選びます。
 
-- 成立スコア = P(関心者の在室人数 ≥ 最低人数) × その時間帯に 20 分以上続けて行っている確率（board の `hours[].scores` と同じ計算。在室確率は今日の状況を使わず、backend の曜日の予測から求める）
+- 成立スコア = その時間帯に 20 分以上続けて行っている確率（stay-watch-predict v0.3.0 の活動の確率そのもの。関心者の在室による補正はしない）
 - 対象は個別の活動とグループ（遊び・ボドゲ・Switch など）。ユーザごとに、関心のある活動・グループのうちスコアが最大のものを 1 つ選び、それがしきい値以上なら送る
 - しきい値は環境変数 `NOTIFY_SCORE_THRESHOLD`（既定 0.5。仮の値で、検証で決め直す）
-- 文面は「明日 16〜18 時にカタンができそう（一緒にできそう：tada、enami）」の 1 行。一緒にできそうな人は、本人以外の関心者で、その時間帯のどこかで在室確率が 0.5 以上の人（在室確率の高い順。いなければ括弧の部分は付けない）
+- 文面は「明日 16〜18 時にカタンができそう（一緒にできそう：tada、enami）」の 1 行。一緒にできそうな人は、本人以外の関心者で、その時間帯のどこかで在室確率が 0.5 以上の人（在室確率の高い順。在室確率は今日の状況を使わず、backend の曜日の予測から求める。いなければ括弧の部分は付けない）
 
 Google Apps ScriptやCronジョブで定期実行を設定してください：
 
@@ -252,6 +273,13 @@ curl http://localhost:8085/notification
 | POST | `/slack/command/add_tag` | タグ登録コマンド |
 | POST | `/slack/command/add_correspond` | ユーザーとタグの対応付けコマンド |
 | GET | `/notification` | 条件に合致したユーザーへのDM送信 |
+| GET | `/api/board` | ダッシュボードの表示データ（帯・おすすめの活動・参加できそうな人・今の活動・通知） |
+| GET | `/api/board/notify` | ダッシュボードの通知のあり・なし |
+| PUT | `/api/board/notify` | 通知のあり・なしの切り替え（`Authorization: Bearer <BOARD_NOTIFY_TOKEN>`） |
+| GET | `/api/board/notify/log` | 通知の記録（切り替えの履歴と毎日の判定。分析用） |
+| GET | `/api/schedule` | PC・モバイルの画面の表示データ（曜日ごと） |
+
+詳細は [`docs/api.md`](docs/api.md)。
 
 ## データベース構造
 

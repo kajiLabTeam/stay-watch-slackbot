@@ -14,8 +14,10 @@
 | `event_users` | Event ↔ User 中間テーブル（イベント担当者） |
 | `logs_user_rooms` | Log ↔ User 中間テーブル（ログ発生時に在室していたユーザー） |
 | `logs_user_participates` | Log ↔ User 中間テーブル（ログ対象イベントに参加したユーザー） |
+| `board_notices` | ダッシュボードの通知の判定（1 日 1 件） |
+| `board_notify_switches` | ダッシュボードの通知のあり・なしの切り替えの履歴 |
 
-すべてのテーブルは GORM の `gorm.Model`（`id`, `created_at`, `updated_at`, `deleted_at`）を含む。
+`board_notices`・`board_notify_switches` 以外のテーブルは GORM の `gorm.Model`（`id`, `created_at`, `updated_at`, `deleted_at`）を含む。
 
 ---
 
@@ -140,6 +142,31 @@ Log と User の中間テーブル。あるログ発生時点で在室してい�
 | `deleted_at` | datetime | index, nullable | |
 | `log_id` | uint | FK → `logs.id`, ON UPDATE CASCADE / ON DELETE CASCADE | |
 | `user_id` | uint | FK → `users.id`, ON UPDATE CASCADE / ON DELETE CASCADE | |
+
+---
+
+### board_notices
+
+ダッシュボードの通知の判定。slackbot が毎分判定し、1 日（JST）に 1 件まで作る。通知「なし」の期間も、出すはずだったことを `fired = false` で残す（あり・なしの効果を比べるため）。削除しない（`deleted_at` を持たない）。
+
+| カラム | 型 | 制約 | 説明 |
+| --- | --- | --- | --- |
+| `id` | uint | PK | |
+| `created_at` | datetime | | 判定した時刻 |
+| `date` | varchar(10) | unique, not null | 判定した日（JST、YYYY-MM-DD） |
+| `hour` | int | | 通知の時間帯（時、JST） |
+| `fired` | bool | | 通知「あり」で実際に出したか |
+| `play_probability` | double | | その時間帯の遊びの実施中の確率（予測） |
+
+### board_notify_switches
+
+ダッシュボードの通知のあり・なしの切り替え（`PUT /api/board/notify`）の履歴。最新の 1 件が今の状態で、1 件もなければ「なし」。削除しない。
+
+| カラム | 型 | 制約 | 説明 |
+| --- | --- | --- | --- |
+| `id` | uint | PK | |
+| `created_at` | datetime | | 切り替えた時刻 |
+| `enabled` | bool | | 通知を出すなら true |
 
 ---
 
